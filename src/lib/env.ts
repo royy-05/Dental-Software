@@ -66,7 +66,8 @@ const envSchema = z
     // Demo Mode & Testing
     DEMO_MODE: z.string().optional(),
     SEED_DEMO_PASSWORD: z.string().default("Demo-Passw0rd-2026"),
-    TRUST_PROXY: z.string().optional(),
+    TRUST_PROXY: z.string().optional().default("false"),
+    TRUST_PROXY_HOPS: z.string().optional().default("1"),
     PRISMA_LOG: z.string().optional(),
   })
   .superRefine((data, ctx) => {

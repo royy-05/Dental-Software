@@ -150,7 +150,11 @@ If you prefer running each step manually on Windows PowerShell:
 | `npm run test:unit` | Unit tests only (cross-platform, skips database setup) |
 | `npm run test:e2e` | Playwright end-to-end tests against the running app and the seeded database |
 | `npm run docs:api` | Regenerate `docs/api.md` from the route specs |
-| `npm run docs:api` | Regenerate `docs/api.md` from the route specs |
+
+### Security & Reverse Proxy Environment Variables
+
+- `TRUST_PROXY` (`"false"` default): Leave `"false"` locally or when exposed directly so spoofed `X-Forwarded-For` headers are ignored. Set `"true"` only behind a reverse proxy that appends the peer IP.
+- `TRUST_PROXY_HOPS` (`"1"` default): Number of trusted proxy hops counted from the right of `X-Forwarded-For` (preventing client-supplied leftmost spoofing).
 
 ## Stack
 

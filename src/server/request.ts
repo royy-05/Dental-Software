@@ -1,8 +1,15 @@
-/** Client IP from the proxy chain. Only the first X-Forwarded-For hop is used; set TRUST_PROXY=false to ignore it. */
+/** Client IP from the proxy chain. Only trusted when TRUST_PROXY=true, taking TRUST_PROXY_HOPS (default 1) from the right. */
 export function clientIp(headers: Headers): string {
-  if (process.env.TRUST_PROXY !== "false") {
+  if (process.env.TRUST_PROXY === "true") {
+    const parsed = Number.parseInt(process.env.TRUST_PROXY_HOPS ?? "1", 10);
+    const hops = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
     const xff = headers.get("x-forwarded-for");
-    if (xff) return xff.split(",")[0]!.trim().slice(0, 64);
+    if (xff) {
+      const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 0) {
+        return parts[Math.max(0, parts.length - hops)]!.slice(0, 64);
+      }
+    }
     const real = headers.get("x-real-ip");
     if (real) return real.trim().slice(0, 64);
   }
