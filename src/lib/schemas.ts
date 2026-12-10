@@ -3,6 +3,7 @@
  * Strings are length-capped; free text is trimmed where it is a name or label.
  */
 import { z } from "zod";
+import { normalizeSlug, validateSlugError } from "./slugs";
 
 export const zText = (max = 200) => z.string().max(max);
 export const zName = (max = 120) => z.string().trim().min(1, "Required").max(max);
@@ -48,7 +49,18 @@ export const zBranding = z.object({
 
 export const zClinicSettings = z.object({
   widget: z.object({
-    customSlug: z.string().regex(/^[a-z0-9-]{3,60}$/).optional().or(z.literal("").transform(() => undefined)),
+    customSlug: z
+      .union([
+        z.literal("").transform(() => undefined),
+        z
+          .string()
+          .transform(normalizeSlug)
+          .superRefine((v, ctx) => {
+            const err = validateSlugError(v);
+            if (err) ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+          }),
+      ])
+      .optional(),
     redirectUrl: zOptUrl,
     redirectDelaySec: z.number().int().min(0).max(20),
   }),
@@ -254,7 +266,13 @@ export const zMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 
 // ---------- super admin ----------
 
-export const zSlug = z.string().regex(/^[a-z0-9-]{3,60}$/, "Lower-case letters, numbers and dashes");
+export const zSlug = z
+  .string()
+  .transform(normalizeSlug)
+  .superRefine((v, ctx) => {
+    const err = validateSlugError(v);
+    if (err) ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+  });
 export const zCsvRows = z.array(z.record(z.string().max(60), z.string().max(500))).max(500);
 export const zNewClinicBody = z.object({
   name: zName(),

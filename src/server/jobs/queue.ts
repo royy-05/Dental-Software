@@ -9,7 +9,11 @@ import type { QueuedJob } from "../services/notify";
  * The web app only sends jobs; `npm run worker` (src/server/jobs/worker.ts) processes them. The pgboss schema is
  * created once by `npm run db:setup` (scripts/setup-jobs.ts) with the owner connection; the runtime role never migrates.
  */
-export const QUEUES = { sendMessage: "send-message", hourlyTick: "hourly-tick" } as const;
+export const QUEUES = {
+  sendMessage: "send-message",
+  hourlyTick: "hourly-tick",
+  purgeDeletedClinics: "purge-deleted-clinics",
+} as const;
 
 let boss: PgBoss | null = null;
 let starting: Promise<PgBoss | null> | null = null;

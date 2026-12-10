@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, ExternalLink } from "lucide-react";
 import type { Clinic } from "@/types";
+import { normalizeSlug, validateSlugError } from "@/lib/slugs";
 import { embedSnippets } from "@/components/widget/embed-code";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,11 +25,7 @@ export function WidgetSettings({ clinic }: { clinic: Clinic }) {
   const [delay, setDelay] = useState(clinic.settings.widget.redirectDelaySec);
   const snippets = useMemo(() => embedSnippets(clinic, origin), [clinic, origin]);
 
-  const slugError = useMemo(() => {
-    if (!slug) return undefined;
-    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return "Use lowercase letters, numbers and single hyphens.";
-    return undefined;
-  }, [slug]);
+  const slugError = useMemo(() => validateSlugError(slug), [slug]);
   const urlError = redirectUrl && !/^https?:\/\/\S+\.\S+/.test(redirectUrl) ? "Enter a full URL starting with https://" : undefined;
 
   return (
@@ -67,10 +64,17 @@ export function WidgetSettings({ clinic }: { clinic: Clinic }) {
           <Label htmlFor="w-slug">Custom slug</Label>
           <div className="flex items-center gap-2">
             <span className="hidden text-sm text-muted-foreground sm:inline">{origin}/book/</span>
-            <Input id="w-slug" placeholder={clinic.slug} value={slug} aria-invalid={!!slugError} aria-describedby="w-slug-help" onChange={(e) => setSlug(e.target.value.trim().toLowerCase())} />
+            <Input id="w-slug" placeholder={clinic.slug} value={slug} aria-invalid={!!slugError} aria-describedby="w-slug-help" onChange={(e) => setSlug(normalizeSlug(e.target.value))} />
+            {clinic.settings.widget.customSlug && (
+              <Button variant="outline" size="icon" asChild aria-label="Open custom booking page">
+                <a href={`/book/${clinic.settings.widget.customSlug}`} target="_blank" rel="noreferrer">
+                  <ExternalLink />
+                </a>
+              </Button>
+            )}
           </div>
           <p id="w-slug-help" className="text-xs text-muted-foreground">
-            Optional. When set, embed code uses the custom slug. Prototype note: the hosted page still resolves by the default slug.
+            Optional. Resolves {origin}/book/&lt;custom-slug&gt; directly to this clinic and updates embed snippets.
           </p>
           <FieldError msg={slugError} />
         </div>

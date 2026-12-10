@@ -53,8 +53,10 @@ export function withPlatform<T>(fn: (tx: Tx) => Promise<T>, opts?: ScopeOptions)
   return scoped("platform", null, fn, opts);
 }
 
-/** Resolve a public booking slug to a clinic id without any scope (SECURITY DEFINER function). */
+/** Resolve a public booking slug (default or customSlug) to a clinic id without any scope (SECURITY DEFINER function). */
 export async function clinicIdForSlug(slug: string): Promise<string | null> {
-  const rows = await prisma.$queryRaw<{ id: string | null }[]>`SELECT clinic_id_for_slug(${slug}) AS id`;
+  const normalized = slug.trim().toLowerCase();
+  if (!normalized) return null;
+  const rows = await prisma.$queryRaw<{ id: string | null }[]>`SELECT clinic_id_for_slug(${normalized}) AS id`;
   return rows[0]?.id ?? null;
 }

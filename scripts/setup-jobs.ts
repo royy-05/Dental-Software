@@ -12,7 +12,9 @@ async function main() {
   await boss.start();
   await boss.createQueue(QUEUES.sendMessage, { retryLimit: 3, retryBackoff: true, retentionSeconds: 7 * 86400 });
   await boss.createQueue(QUEUES.hourlyTick, { retryLimit: 0, retentionSeconds: 86400 });
+  await boss.createQueue(QUEUES.purgeDeletedClinics, { retryLimit: 2, retryBackoff: true, retentionSeconds: 7 * 86400 });
   await boss.schedule(QUEUES.hourlyTick, "5 * * * *", {}, { tz: "UTC" });
+  await boss.schedule(QUEUES.purgeDeletedClinics, "15 3 * * *", {}, { tz: "UTC" });
   await boss.stop({ graceful: false });
   const prisma = createPrismaClient(url);
   await prisma.$executeRawUnsafe("GRANT USAGE ON SCHEMA pgboss TO kivi_app");
@@ -21,7 +23,7 @@ async function main() {
   await prisma.$executeRawUnsafe("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO kivi_app");
   await prisma.$executeRawUnsafe("ALTER DEFAULT PRIVILEGES IN SCHEMA pgboss GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kivi_app");
   await prisma.$disconnect();
-  console.log("Job queue ready (schema pgboss, queues: send-message, hourly-tick)");
+  console.log("Job queue ready (schema pgboss, queues: send-message, hourly-tick, purge-deleted-clinics)");
 }
 
 main().catch((e) => {

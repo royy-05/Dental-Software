@@ -38,7 +38,7 @@ Where the Scope of Work (docs/spec.txt) was ambiguous, the prototype uses these 
 - Heatmaps use the clinic-local hour and weekday of each widget visit.
 - Bookings from "Staff (manual)" have no widget visits, so their conversion shows as "—".
 - Ad spend is entered per month for the current and previous 2 months.
-- The custom booking slug is validated for uniqueness and used in embed code, but the hosted page still resolves by the default slug.
+- The custom booking slug is validated for uniqueness and reserved route names, resolves directly on `/book/[customSlug]`, and is used in embed code.
 - Editing the Terms text bumps `termsVersion` to today's date.
 - Only a clinic owner can invite or assign the Clinic Owner role. Inviting an email that already exists adds that user to the clinic instead of creating a new user.
 - When a clinic replies to a pending, resolved or closed ticket, it goes back to "open".

@@ -1,6 +1,7 @@
 import type { Job } from "pg-boss";
 import { newBoss, QUEUES } from "./queue";
 import { deliverMessage, hourlyTick } from "./deliver";
+import { purgeDeletedClinics } from "./retention";
 import { env } from "../env";
 import { log } from "../log";
 import { prisma } from "../db";
@@ -24,6 +25,10 @@ async function main() {
   await boss.work(QUEUES.hourlyTick, { pollingIntervalSeconds: 30 }, async () => {
     const r = await hourlyTick();
     log.info("Hourly tick", r as unknown as Record<string, unknown>);
+  });
+  await boss.work(QUEUES.purgeDeletedClinics, { pollingIntervalSeconds: 60 }, async () => {
+    const r = await purgeDeletedClinics();
+    log.info("Purge deleted clinics", r as unknown as Record<string, unknown>);
   });
   // Sweep on start and every minute so nothing waits on a lost job.
   const sweep = setInterval(() => hourlyTick().catch((e) => log.error("Tick failed", { error: String(e) })), 60_000);

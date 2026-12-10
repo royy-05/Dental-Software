@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { handler } from "@/server/http";
-import { withTenant } from "@/server/db";
+import { withPlatform, withTenant } from "@/server/db";
 import { audit } from "@/server/audit";
 import { json } from "@/server/mappers";
 import { conflict } from "@/server/errors";
 import { loadClinicBundle } from "@/server/services/clinic";
+import { slugTaken } from "@/server/services/admin";
 import { zBranding, zClinicSettings, zEmail, zName, zText } from "@/lib/schemas";
 
 /** Settings > Appearance, Widgets, Confirmation, Legal, Notifications, Reserve with Google, data retention (5.10). */
@@ -45,8 +46,8 @@ export const PATCH = handler({ summary: "Update clinic profile and settings (aud
       else data[k] = v;
     }
     if (data.customSlug && data.customSlug !== current.customSlug) {
-      const taken = await tx.$queryRaw<{ id: string | null }[]>`SELECT clinic_id_for_slug(${data.customSlug as string}) AS id`;
-      if (taken[0]?.id && taken[0].id !== clinicId) throw conflict("That booking link is already taken.");
+      const taken = await withPlatform((ptx) => slugTaken(ptx, data.customSlug as string, clinicId));
+      if (taken) throw conflict("That booking link is already taken.");
     }
     await tx.clinic.update({ where: { id: clinicId }, data });
     if (changed.length) await audit(tx, actor, { action: `Updated ${[...new Set(changed)].join(", ")}`, category: "settings", target: current.name, clinicId });

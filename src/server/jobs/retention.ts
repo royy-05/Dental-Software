@@ -37,3 +37,39 @@ export async function purgeExpiredPatientData(now = new Date()): Promise<{ clini
   }
   return { clinics: touched, patients: total };
 }
+
+/**
+ * Clinic hard-purge (section 6.2): permanently deletes clinics that were soft-deleted
+ * at least `graceDays` (default 30) days ago along with all tenant data. Audited on the platform log.
+ */
+export async function purgeDeletedClinics(now = new Date(), graceDays = 30): Promise<{ clinics: number }> {
+  const cutoff = new Date(now.getTime() - graceDays * 86400000);
+  const candidates = await withPlatform((tx) =>
+    tx.clinic.findMany({
+      where: { deletedAt: { lte: cutoff } },
+      select: { id: true, name: true, slug: true },
+    }),
+  );
+  if (!candidates.length) return { clinics: 0 };
+  let purged = 0;
+  for (const c of candidates) {
+    await withPlatform(async (tx) => {
+      await tx.authSession.updateMany({
+        where: { impersonationClinic: c.id },
+        data: { impersonationClinic: null, impersonationReason: null, impersonationAt: null },
+      });
+      await tx.widgetEvent.deleteMany({ where: { clinicId: c.id } });
+      await tx.widgetSession.deleteMany({ where: { clinicId: c.id } });
+      await tx.clinic.delete({ where: { id: c.id } });
+      await audit(tx, SYSTEM_ACTOR, {
+        action: `Hard-purged soft-deleted clinic after ${graceDays} days`,
+        category: "clinic",
+        target: c.name,
+        clinicId: c.id,
+        details: `slug=${c.slug}`,
+      });
+    });
+    purged++;
+  }
+  return { clinics: purged };
+}
