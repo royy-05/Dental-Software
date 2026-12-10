@@ -23,12 +23,16 @@ datasource db {
 // ---------------------------------------------------------------- platform
 
 model Plan {
-  id           String   @id
-  name         String
-  priceMonthly Int      @map("price_monthly")
-  /// { locations, providers, smsCredits, modules: FeatureKey[] }
-  limits       Json
-  clinics      Clinic[]
+  id            String   @id
+  name          String
+  priceMonthly  Int      @default(0) @map("price_monthly")
+  currency      String   @default("USD")
+  billingPeriod String   @default("monthly") @map("billing_period")
+  description   String   @default("")
+  active        Boolean  @default(true)
+  /// { providers, users, bookingsPerMonth, locations, modules: string[] }
+  limits        Json
+  clinics       Clinic[]
 
   @@map("plans")
 }
@@ -43,10 +47,27 @@ model PlatformSetting {
 }
 
 model InsuranceCarrier {
-  id   String @id
-  name String @unique
+  id        String   @id @default(cuid())
+  name      String   @unique
+  category  String   @default("general")
+  archived  Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("insurance_carriers")
+}
+
+model LibraryReason {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @default("")
+  category    String   @default("general")
+  duration    Int      @default(30)
+  patientType String   @default("both") @map("patient_type")
+  specialty   String   @default("general")
+  archived    Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("library_reasons")
 }
 
 model StarterTemplate {
@@ -116,12 +137,69 @@ model User {
   invitedAt         DateTime? @map("invited_at") @db.Timestamptz(3)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  group       ClinicGroup?  @relation("GroupUsers", fields: [groupId], references: [id], onDelete: SetNull)
-  memberships Membership[]
-  sessions    AuthSession[]
-  tokens      AuthToken[]
+  group         ClinicGroup?   @relation("GroupUsers", fields: [groupId], references: [id], onDelete: SetNull)
+  memberships   Membership[]
+  sessions      AuthSession[]
+  tokens        AuthToken[]
+  recoveryCodes RecoveryCode[]
+  invitesSent   Invite[]       @relation("InvitedBy")
+  invitesFor    Invite[]       @relation("InvitedUser")
 
   @@map("users")
+}
+
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("recovery_codes")
+}
+
+model Invite {
+  id              String    @id @default(cuid())
+  /// platform | clinic_owner
+  kind            String
+  email           String
+  name            String
+  role            String
+  clinicId        String?   @map("clinic_id")
+  userId          String?   @map("user_id")
+  invitedByUserId String?   @map("invited_by_user_id")
+  invitedByName   String    @map("invited_by_name")
+  tokenHash       String    @unique @map("token_hash")
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  acceptedAt      DateTime? @map("accepted_at") @db.Timestamptz(3)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  clinic    Clinic? @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  user      User?   @relation("InvitedUser", fields: [userId], references: [id], onDelete: SetNull)
+  invitedBy User?   @relation("InvitedBy", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([email, kind])
+  @@index([clinicId])
+  @@map("invites")
+}
+
+model LoginAttempt {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  email     String
+  ip        String
+  userAgent String   @default("") @map("user_agent")
+  success   Boolean
+  reason    String?
+  at        DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, at])
+  @@index([email, at])
+  @@map("login_attempts")
 }
 
 model AuthSession {
@@ -129,6 +207,7 @@ model AuthSession {
   userId              String    @map("user_id")
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   lastSeenAt          DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  lastReauthAt        DateTime? @map("last_reauth_at") @db.Timestamptz(3)
   expiresAt           DateTime  @map("expires_at") @db.Timestamptz(3)
   revokedAt           DateTime? @map("revoked_at") @db.Timestamptz(3)
   ip                  String?
@@ -172,11 +251,14 @@ model RateLimit {
 // ---------------------------------------------------------------- clinics
 
 model ClinicGroup {
-  id          String   @id @default(cuid())
-  name        String
-  ownerUserId String?  @map("owner_user_id")
-  clinics     Clinic[]
-  users       User[]   @relation("GroupUsers")
+  id           String   @id @default(cuid())
+  name         String
+  ownerUserId  String?  @map("owner_user_id")
+  contactEmail String   @default("") @map("contact_email")
+  contactPhone String   @default("") @map("contact_phone")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  clinics      Clinic[]
+  users        User[]   @relation("GroupUsers")
 
   @@map("clinic_groups")
 }
@@ -191,6 +273,8 @@ model Clinic {
   planId            String    @map("plan_id")
   groupId           String?   @map("group_id")
   ownerUserId       String?   @map("owner_user_id")
+  country           String    @default("")
+  currency          String    @default("USD")
   timeZone          String    @map("time_zone")
   phone             String    @default("")
   email             String    @default("")
@@ -238,6 +322,7 @@ model Clinic {
   invoices      Invoice[]
   adSpend       AdSpend[]
   holds         SlotHold[]
+  invites       Invite[]
 
   @@index([status])
   @@map("clinics")
@@ -259,12 +344,25 @@ model Membership {
   @@map("memberships")
 }
 
+model PlatformFlag {
+  key           String   @id
+  enabled       Boolean  @default(false)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedById   String?  @map("updated_by_id")
+  updatedByName String?  @map("updated_by_name")
+
+  @@map("platform_flags")
+}
+
 model FeatureFlag {
-  id       String  @id @default(cuid())
-  clinicId String  @map("clinic_id")
+  id            String   @id @default(cuid())
+  clinicId      String   @map("clinic_id")
   /// FeatureKey
-  key      String
-  enabled  Boolean
+  key           String
+  enabled       Boolean
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedById   String?  @map("updated_by_id")
+  updatedByName String?  @map("updated_by_name")
 
   clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
 
@@ -696,14 +794,52 @@ model MessageTemplate {
   clinicId String? @map("clinic_id")
   event    String
   channel  String
+  name     String  @default("")
+  category String  @default("general")
   subject  String  @default("")
   body     String
   enabled  Boolean @default(true)
+  archived Boolean @default(false)
 
   clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Cascade)
 
   @@unique([clinicId, event, channel])
   @@map("message_templates")
+}
+
+/// Platform and clinic outbound email log (SMTP / console).
+model EmailLog {
+  id                String    @id @default(cuid())
+  clinicId          String?   @map("clinic_id")
+  to                String
+  templateKey       String    @map("template_key")
+  subject           String
+  textBody          String    @map("text_body")
+  htmlBody          String    @default("") @map("html_body")
+  /// queued | sending | sent | failed
+  status            String
+  provider          String?
+  providerMessageId String?   @map("provider_message_id")
+  error             String?
+  attempts          Int       @default(0)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  sentAt            DateTime? @map("sent_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([clinicId, createdAt])
+  @@map("email_logs")
+}
+
+model JobRun {
+  id         String   @id @default(cuid())
+  jobName    String   @unique @map("job_name")
+  schedule   String   @default("")
+  lastRunAt  DateTime @default(now()) @map("last_run_at") @db.Timestamptz(3)
+  lastStatus String   @map("last_status")
+  lastResult String   @default("") @map("last_result")
+
+  @@map("job_runs")
 }
 
 /// Delivery log: one row per message, inbound or outbound.
@@ -777,6 +913,7 @@ model Ticket {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   createdBy       String    @map("created_by")
   assigneeId      String?   @map("assignee_id")
+  assigneeName    String?   @map("assignee_name")
   screenshotName  String?   @map("screenshot_name")
   firstResponseAt DateTime? @map("first_response_at") @db.Timestamptz(3)
 
@@ -795,6 +932,8 @@ model TicketMessage {
   authorName String   @map("author_name")
   authorRole String   @map("author_role")
   body       String
+  internal   Boolean  @default(false)
+  emailedTo  String?  @map("emailed_to")
 
   ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
@@ -804,14 +943,17 @@ model TicketMessage {
 }
 
 model Invoice {
-  id                String   @id @default(cuid())
-  clinicId          String   @map("clinic_id")
-  number            String   @unique
+  id                String    @id @default(cuid())
+  clinicId          String    @map("clinic_id")
+  number            String    @unique
   amount            Int
-  issuedAt          DateTime @map("issued_at") @db.Timestamptz(3)
-  dueAt             DateTime @map("due_at") @db.Timestamptz(3)
+  currency          String    @default("USD")
+  issuedAt          DateTime  @map("issued_at") @db.Timestamptz(3)
+  dueAt             DateTime  @map("due_at") @db.Timestamptz(3)
+  paidAt            DateTime? @map("paid_at") @db.Timestamptz(3)
   status            String
-  dunningEmailsSent Int      @default(0) @map("dunning_emails_sent")
+  notes             String    @default("")
+  dunningEmailsSent Int       @default(0) @map("dunning_emails_sent")
 
   clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
 
@@ -847,7 +989,10 @@ model AuditLog {
   /// null for platform-level entries
   clinicId  String?  @map("clinic_id")
   ip        String
+  userAgent String   @default("") @map("user_agent")
   details   String?
+  before    Json?
+  after     Json?
 
   @@index([at])
   @@index([clinicId, at])
