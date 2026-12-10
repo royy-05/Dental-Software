@@ -1,214 +1,287 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { formatDistanceToNow } from "date-fns";
-import { DatabaseBackup } from "lucide-react";
-import type { PlatformSettings } from "@/types";
-import { featureEnabled } from "@/lib/permissions";
+import { useEffect, useState } from "react";
+import { Activity, Database, Mail, Send, Settings } from "lucide-react";
 import { api } from "@/lib/api/client";
-import { qk, useApiMutation } from "@/lib/api/session";
-import { useAdminClinics, useAdminPlans, useAdminSettings } from "@/lib/api/admin";
-import { PageHeader } from "@/components/shared/page-header";
-import { ListState, LoadingState } from "@/components/shared/states";
+import { qk, useApiMutation, usePlatformCan } from "@/lib/api/session";
+import { useAdminSystem } from "@/lib/api/admin";
+import { RequirePlatformPermission, ReadOnlyBanner } from "@/components/admin/shell";
+import { PageHeader, StatCard } from "@/components/shared/page-header";
+import { ErrorState, LoadingState } from "@/components/shared/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AdminGuard, Field, NativeSelect, ResetDemoButton, Section, useAdminCan } from "@/components/admin-pages/common";
-import { ReadOnlyNotice } from "@/components/admin/shell";
 
-const ADMIN_KEYS = [qk.admin()];
-
-function useSaveSettings(success: string | ((v: Partial<PlatformSettings>) => string)) {
-  return useApiMutation((body: Partial<PlatformSettings>) => api("/api/admin/settings", { method: "PATCH", body }), { invalidate: ADMIN_KEYS, success: typeof success === "string" ? success : (_r, v) => success(v) });
-}
-
-export default function SystemPage() {
+export default function AdminSystemPage() {
   return (
-    <AdminGuard perm="admin:access">
-      <div className="space-y-6">
-        <PageHeader title="System & white-label" description="Platform branding, custom domains, data retention, backups and maintenance mode." />
-        <ReadOnlyNotice perm="admin:system:edit" />
-        <Branding />
-        <Domains />
-        <DataSettings />
-        <Section title="Demo data" description="Reset the database to its seeded state (DEMO_MODE only).">
-          <ResetDemoButton />
-        </Section>
-      </div>
-    </AdminGuard>
+    <RequirePlatformPermission perm="system:read">
+      <SystemContent />
+    </RequirePlatformPermission>
   );
 }
 
-function Branding() {
-  const settings = useAdminSettings();
-  if (!settings.data) return <LoadingState />;
-  return <BrandingForm key={JSON.stringify(settings.data.branding)} branding={settings.data.branding} />;
-}
+function SystemContent() {
+  const canWrite = usePlatformCan()("system:write");
+  const q = useAdminSystem();
 
-function BrandingForm({ branding }: { branding: PlatformSettings["branding"] }) {
-  const canEdit = useAdminCan()("admin:system:edit");
-  const [v, setV] = useState<PlatformSettings["branding"]>(branding);
-  const hexOk = /^#[0-9a-fA-F]{6}$/.test(v.primaryColor);
-  const saveM = useSaveSettings("Branding saved");
-  return (
-    <Section title="Platform branding and white-label">
-      <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
-        <form
-          className="grid gap-4 sm:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!v.platformName.trim() || !hexOk) return;
-            saveM.mutate({ branding: v });
-          }}
-        >
-          <fieldset disabled={!canEdit} className="contents">
-            <Field label="Platform name" htmlFor="b-name"><Input id="b-name" value={v.platformName} onChange={(e) => setV({ ...v, platformName: e.target.value })} /></Field>
-            <Field label="Logo URL" htmlFor="b-logo"><Input id="b-logo" type="url" placeholder="https://…" value={v.logoUrl ?? ""} onChange={(e) => setV({ ...v, logoUrl: e.target.value || undefined })} /></Field>
-            <Field label="Primary color" htmlFor="b-color" hint={hexOk ? undefined : "Use a hex color like #0f766e"}>
-              <div className="flex gap-2">
-                <input type="color" aria-label="Pick primary color" className="h-10 w-12 rounded border" value={hexOk ? v.primaryColor : "#000000"} onChange={(e) => setV({ ...v, primaryColor: e.target.value })} />
-                <Input id="b-color" value={v.primaryColor} aria-invalid={!hexOk} onChange={(e) => setV({ ...v, primaryColor: e.target.value })} />
-              </div>
-            </Field>
-            <Field label="“Powered by” text" htmlFor="b-powered" hint="Shown in the booking widget footer."><Input id="b-powered" value={v.poweredByText} onChange={(e) => setV({ ...v, poweredByText: e.target.value })} /></Field>
-            <Field label="Email sender domain" htmlFor="b-domain"><Input id="b-domain" value={v.emailSenderDomain} onChange={(e) => setV({ ...v, emailSenderDomain: e.target.value })} /></Field>
-            {canEdit && <Button type="submit" className="self-end justify-self-start" disabled={saveM.isPending}>Save branding</Button>}
-          </fieldset>
-        </form>
-        <div aria-label="Branding preview" className="overflow-hidden rounded-lg border">
-          <div className="flex items-center gap-2 px-4 py-3 text-white" style={{ background: hexOk ? v.primaryColor : "#0f766e" }}>
-            {v.logoUrl ? <img src={v.logoUrl} alt="" className="h-6 w-6 rounded bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded bg-white/20 text-xs font-bold">{v.platformName[0]}</span>}
-            <span className="font-semibold">{v.platformName || "Platform"}</span>
-          </div>
-          <div className="space-y-2 p-4 text-sm">
-            <p className="text-muted-foreground">Booking widget footer:</p>
-            <p className="text-xs text-muted-foreground">{v.poweredByText}</p>
-            <p className="text-xs text-muted-foreground">Emails from bookings@{v.emailSenderDomain}</p>
-          </div>
-        </div>
-      </div>
-    </Section>
-  );
-}
-
-function Domains() {
-  const clinicsQ = useAdminClinics();
-  const plans = useAdminPlans().data ?? [];
-  const canEdit = useAdminCan()("admin:system:edit");
-  const live = useMemo(() => (clinicsQ.data ?? []).filter((c) => !c.deletedAt), [clinicsQ.data]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const saveM = useApiMutation((v: { id: string; value: string }) => api(`/api/admin/clinics/${v.id}`, { method: "PATCH", body: { customDomain: v.value || null } }), {
-    invalidate: ADMIN_KEYS,
-    success: (_r, v) => (v.value ? `${v.value} saved. DNS is not verified yet (phase 3).` : "Custom domain removed"),
-    onSuccess: (_r, v) => setDrafts((d) => ({ ...d, [v.id]: v.value })),
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [settingsForm, setSettingsForm] = useState({
+    platformName: "Kivi Health",
+    supportEmail: "",
+    defaultTimeZone: "Asia/Dubai",
+    sessionIdleMinutes: 30,
+    dataRetentionDays: 2555,
+    maintenanceMode: false,
   });
+
+  useEffect(() => {
+    if (!q.data?.settings) return;
+    const s = q.data.settings;
+    setSettingsForm({
+      platformName: s.branding?.platformName ?? "Kivi Health",
+      supportEmail: s.supportEmail ?? "",
+      defaultTimeZone: s.defaultTimeZone ?? "Asia/Dubai",
+      sessionIdleMinutes: s.sessionIdleMinutes ?? 30,
+      dataRetentionDays: s.dataRetentionDays ?? 2555,
+      maintenanceMode: Boolean(s.maintenanceMode),
+    });
+  }, [q.data?.settings]);
+
+  const sendTestEmail = useApiMutation(
+    () => api("/api/admin/system/test-email", { method: "POST", body: { to: testEmailTo } }),
+    { invalidate: [qk.admin("messaging"), qk.admin("system"), qk.admin("overview")], success: "Test email queued through pg-boss" },
+  );
+
+  const saveSettings = useApiMutation(
+    () =>
+      api("/api/admin/settings", {
+        method: "PATCH",
+        body: {
+          ...settingsForm,
+          sessionIdleMinutes: Number(settingsForm.sessionIdleMinutes),
+          dataRetentionDays: Number(settingsForm.dataRetentionDays),
+        },
+      }),
+    { invalidate: [qk.admin("system"), qk.admin("overview"), qk.admin("audit")], success: "Platform settings saved" },
+  );
+
+  if (q.isLoading) return <LoadingState label="Loading system telemetry..." />;
+  if (q.isError || !q.data) return <ErrorState onRetry={() => q.refetch()} />;
+
+  const { smtp, queue, emailQueue, jobs, retention, environment } = q.data;
+
   return (
-    <Section title="Custom domains per clinic" description="Needs the Custom domain module (Feature flags). The domain is stored only; DNS verification and routing are phase 3.">
-      <ListState items={live} loading={clinicsQ.isLoading} emptyTitle="No clinics">
-        {(list) => (
+    <div className="space-y-6">
+      <PageHeader
+        title="System health & configuration"
+        description="SMTP status, pg-boss worker queue, background schedules, retention policy and platform defaults."
+      />
+
+      <ReadOnlyBanner perm="system:write" />
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label="Email driver"
+          value={smtp.configured ? "SMTP" : "Console"}
+          hint={smtp.configured ? `${smtp.host}:${smtp.port}` : "Logs to terminal"}
+        />
+        <StatCard
+          label="pg-boss jobs"
+          value={queue.available ? queue.pending + queue.active : "-"}
+          hint={queue.available ? `${queue.failed} failed` : "Queue schema waiting for worker"}
+        />
+        <StatCard label="Email queue" value={emailQueue.queued} hint={`${emailQueue.sent} sent, ${emailQueue.failed} failed`} />
+        <StatCard
+          label="Retention purge due"
+          value={retention.clinicsDueForPurge}
+          hint={`Clinics deleted > ${retention.purgeDelayDays}d ago`}
+        />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Mail className="h-4 w-4 text-primary" aria-hidden /> SMTP diagnostics
+            </CardTitle>
+            <CardDescription>
+              {smtp.configured
+                ? `Configured host ${smtp.host} on port ${smtp.port} (from ${smtp.from}).`
+                : "SMTP_HOST is currently empty. Emails print in full to the Node/worker console."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendTestEmail.mutate();
+              }}
+              className="flex flex-wrap gap-2"
+            >
+              <Input
+                type="email"
+                required
+                disabled={!canWrite}
+                value={testEmailTo}
+                onChange={(e) => setTestEmailTo(e.target.value)}
+                placeholder="recipient@example.com"
+                className="flex-1"
+              />
+              <Button type="submit" disabled={!canWrite || !testEmailTo || sendTestEmail.isPending}>
+                <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Send test email
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Database className="h-4 w-4 text-primary" aria-hidden /> Environment &amp; backups
+            </CardTitle>
+            <CardDescription>
+              Version <span className="font-mono">{environment.appVersion}</span> | Environment{" "}
+              <Badge variant="outline" className="font-mono">{environment.nodeEnv}</Badge>
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground">
+            <p className="rounded-md border bg-muted/30 p-3 text-xs leading-relaxed">{environment.backupNote}</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Activity className="h-4 w-4 text-primary" aria-hidden /> Worker job schedules
+          </CardTitle>
+          <CardDescription>Background queues executed by npm run worker.</CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Clinic</TableHead>
-                <TableHead>Module</TableHead>
-                <TableHead>Domain</TableHead>
-                <TableHead><span className="sr-only">Actions</span></TableHead>
+                <TableHead>Job name</TableHead>
+                <TableHead>Schedule</TableHead>
+                <TableHead>Last run</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Last result</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {list.map((c) => {
-                const on = featureEnabled(c, plans, "custom_domain");
-                const value = drafts[c.id] ?? c.customDomain ?? "";
-                const valid = !value || /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(value);
-                return (
-                  <TableRow key={c.id}>
-                    <TableCell className="font-medium">{c.name}</TableCell>
-                    <TableCell>{on ? <Badge variant="success">Enabled</Badge> : <Badge variant="muted">Not enabled</Badge>}</TableCell>
-                    <TableCell>
-                      <Input
-                        aria-label={`Custom domain for ${c.name}`}
-                        className="h-9 max-w-xs"
-                        placeholder={on ? "book.yourclinic.com" : "Turn on Custom domain first"}
-                        disabled={!on || !canEdit}
-                        aria-invalid={!valid}
-                        value={value}
-                        onChange={(e) => setDrafts({ ...drafts, [c.id]: e.target.value.trim() })}
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {on && canEdit && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={!valid || value === (c.customDomain ?? "") || saveM.isPending}
-                          onClick={() => saveM.mutate({ id: c.id, value })}
-                        >
-                          Save
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+              {jobs.map((j) => (
+                <TableRow key={j.jobName}>
+                  <TableCell>
+                    <div className="font-mono text-xs font-semibold">{j.jobName}</div>
+                    <div className="text-xs text-muted-foreground">{j.description}</div>
+                  </TableCell>
+                  <TableCell className="text-xs">{j.schedule}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{j.lastRunAt ? new Date(j.lastRunAt).toLocaleString() : "Not yet run"}</TableCell>
+                  <TableCell>
+                    <Badge variant={j.lastStatus === "ok" ? "success" : j.lastStatus === "failed" ? "danger" : "muted"}>
+                      {j.lastStatus}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="max-w-xs truncate text-xs text-muted-foreground">{j.lastResult || "-"}</TableCell>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
-        )}
-      </ListState>
-    </Section>
-  );
-}
+        </CardContent>
+      </Card>
 
-function DataSettings() {
-  const settings = useAdminSettings();
-  const canEdit = useAdminCan()("admin:system:edit");
-  const saveM = useSaveSettings((v) => (v.maintenanceMode !== undefined ? `Maintenance mode ${v.maintenanceMode ? "on" : "off"}` : v.dataRetentionDays !== undefined ? "Updated data retention period" : v.backups ? "Backup settings saved" : "Settings saved"));
-  const running = saveM.isPending && !!saveM.variables?.backups?.lastBackupAt;
-  if (!settings.data) return <LoadingState />;
-  const platform = settings.data;
-  const save = (patch: Partial<PlatformSettings>) => saveM.mutate(patch);
-
-  return (
-    <div className="grid gap-6 lg:grid-cols-3">
-      <Section title="Data retention">
-        <Field label="Keep patient data for" htmlFor="ret">
-          <NativeSelect id="ret" disabled={!canEdit} value={platform.dataRetentionDays} onChange={(e) => save({ dataRetentionDays: Number(e.target.value) })}>
-            <option value={365}>1 year</option>
-            <option value={1095}>3 years</option>
-            <option value={2555}>7 years</option>
-            <option value={3650}>10 years</option>
-          </NativeSelect>
-        </Field>
-        <p className="mt-2 text-xs text-muted-foreground">Clinics can set a shorter period. Patients can request export or deletion.</p>
-      </Section>
-      <Section title="Backups">
-        <div className="grid gap-3 text-sm">
-          <div className="flex items-center gap-2">
-            <Switch id="bk-on" disabled={!canEdit} checked={platform.backups.enabled} onCheckedChange={(on) => save({ backups: { ...platform.backups, enabled: on } })} />
-            <Label htmlFor="bk-on">Daily backups (kept {platform.backups.retentionDays} days)</Label>
-          </div>
-          <p className="text-muted-foreground">Last backup {formatDistanceToNow(new Date(platform.backups.lastBackupAt), { addSuffix: true })}. Real backups are a hosting concern (phase 2B); this only records a timestamp.</p>
-          {canEdit && (
-            <Button
-              variant="outline"
-              className="justify-self-start"
-              disabled={running}
-              onClick={() => save({ backups: { ...platform.backups, lastBackupAt: new Date().toISOString() } })}
-            >
-              <DatabaseBackup className={running ? "animate-pulse" : ""} /> {running ? "Recording…" : "Record backup now (simulated)"}
-            </Button>
-          )}
-        </div>
-      </Section>
-      <Section title="Maintenance mode">
-        <div className="flex items-center gap-2">
-          <Switch id="maint" disabled={!canEdit} checked={platform.maintenanceMode} onCheckedChange={(on) => save({ maintenanceMode: on })} />
-          <Label htmlFor="maint">{platform.maintenanceMode ? "On" : "Off"}</Label>
-        </div>
-        <p className="mt-2 text-xs text-muted-foreground">While on, booking widgets show a maintenance notice instead of taking bookings.</p>
-      </Section>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Settings className="h-4 w-4 text-primary" aria-hidden /> Platform settings
+          </CardTitle>
+          <CardDescription>Changes require password or 2FA re-authentication within the last 10 minutes.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveSettings.mutate();
+            }}
+            className="grid gap-4 sm:grid-cols-2"
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="sys-name">Platform name</Label>
+              <Input
+                id="sys-name"
+                disabled={!canWrite}
+                value={settingsForm.platformName}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, platformName: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sys-email">Support email</Label>
+              <Input
+                id="sys-email"
+                type="email"
+                disabled={!canWrite}
+                value={settingsForm.supportEmail}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, supportEmail: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sys-tz">Default time zone</Label>
+              <Input
+                id="sys-tz"
+                disabled={!canWrite}
+                value={settingsForm.defaultTimeZone}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, defaultTimeZone: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sys-idle">Session idle timeout (5 to 120 minutes)</Label>
+              <Input
+                id="sys-idle"
+                type="number"
+                min={5}
+                max={120}
+                disabled={!canWrite}
+                value={settingsForm.sessionIdleMinutes}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, sessionIdleMinutes: Number(e.target.value) }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sys-ret">Data retention (days)</Label>
+              <Input
+                id="sys-ret"
+                type="number"
+                min={30}
+                max={3650}
+                disabled={!canWrite}
+                value={settingsForm.dataRetentionDays}
+                onChange={(e) => setSettingsForm((s) => ({ ...s, dataRetentionDays: Number(e.target.value) }))}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div>
+                <p className="text-sm font-medium">Maintenance mode</p>
+                <p className="text-xs text-muted-foreground">Display platform-wide maintenance banner</p>
+              </div>
+              <Switch
+                disabled={!canWrite}
+                checked={settingsForm.maintenanceMode}
+                onCheckedChange={(checked) => setSettingsForm((s) => ({ ...s, maintenanceMode: checked }))}
+              />
+            </div>
+            {canWrite && (
+              <div className="sm:col-span-2">
+                <Button type="submit" disabled={saveSettings.isPending}>
+                  {saveSettings.isPending ? "Saving..." : "Save platform settings"}
+                </Button>
+              </div>
+            )}
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 }

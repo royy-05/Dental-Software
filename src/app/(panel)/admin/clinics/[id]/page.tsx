@@ -1,168 +1,414 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { format, formatDistanceToNow } from "date-fns";
-import { ArrowLeft, ExternalLink } from "lucide-react";
-import type { FeatureKey } from "@/types";
-import { FEATURE_LABELS, ROLE_LABELS } from "@/types";
-import { currency } from "@/lib/utils";
-import { useAdminAnalytics, useAdminAudit, useAdminClinic, useAdminGroups } from "@/lib/api/admin";
-import { PageHeader, StatCard } from "@/components/shared/page-header";
-import { EmptyState, ListState, LoadingState } from "@/components/shared/states";
+import { ArrowLeft, Copy, Mail, RotateCcw, Send, Trash2 } from "lucide-react";
+import { api } from "@/lib/api/client";
+import { qk, useApiMutation, usePlatformCan } from "@/lib/api/session";
+import { useAdminClinic, useAdminClinics, useAdminGroups, useAdminPlans } from "@/lib/api/admin";
+import { RequirePlatformPermission, ReadOnlyBanner } from "@/components/admin/shell";
+import { PageHeader } from "@/components/shared/page-header";
+import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AdminGuard, ClinicStatusBadge, ImpersonateButton, Section } from "@/components/admin-pages/common";
-import { ClinicActions } from "@/components/admin-pages/clinic-actions";
-import { daysLeftToRestore } from "@/components/admin-pages/metrics";
 
-export default function ClinicDetailPage() {
+export default function AdminClinicDetailPage() {
   return (
-    <AdminGuard perm="admin:clinics:view">
-      <ClinicDetail />
-    </AdminGuard>
+    <RequirePlatformPermission perm="clinics:read">
+      <ClinicDetailContent />
+    </RequirePlatformPermission>
   );
 }
 
-function ClinicDetail() {
+function ClinicDetailContent() {
   const { id } = useParams<{ id: string }>();
-  const detail = useAdminClinic(id);
-  const analytics = useAdminAnalytics(30);
-  const groups = useAdminGroups();
-  const audit = useAdminAudit({ clinicId: id, limit: 10 });
+  const can = usePlatformCan();
+  const canWrite = can("clinics:write");
+  const canDelete = can("clinics:delete");
+  const canBilling = can("billing:write");
 
-  if (detail.isLoading) return <LoadingState label="Loading clinic…" />;
-  if (!detail.data) return <EmptyState title="Clinic not found" action={<Button asChild variant="outline"><Link href="/admin/clinics">Back to clinics</Link></Button>} />;
-  const { clinic, plan, features, users, counts } = detail.data;
-  const row = analytics.data?.compare.find((c) => c.clinicId === clinic.id);
-  const owner = users.find((u) => u.id === clinic.ownerUserId);
-  const group = groups.data?.find((g) => g.id === clinic.groupId);
+  const detailQ = useAdminClinic(id);
+  const plansQ = useAdminPlans();
+  const groupsQ = useAdminGroups();
+  const allClinicsQ = useAdminClinics({ includeDeleted: "false" });
+
+  const [edit, setEdit] = useState({
+    name: "",
+    slug: "",
+    specialty: "dental",
+    country: "",
+    timeZone: "",
+    currency: "",
+    phone: "",
+    address: "",
+    groupId: "",
+  });
+  const [cloneSourceId, setCloneSourceId] = useState("");
+  const [newOwner, setNewOwner] = useState({ name: "", email: "" });
+
+  useEffect(() => {
+    if (!detailQ.data?.clinic) return;
+    const c = detailQ.data.clinic;
+    setEdit({
+      name: c.name,
+      slug: c.slug,
+      specialty: c.specialty,
+      country: c.country ?? "",
+      timeZone: c.timeZone,
+      currency: c.currency ?? "USD",
+      phone: c.phone,
+      address: c.address,
+      groupId: c.groupId ?? "",
+    });
+  }, [detailQ.data?.clinic]);
+
+  const patchClinic = useApiMutation(
+    (payload: Record<string, unknown>) => api(`/api/admin/clinics/${id}`, { method: "PATCH", body: payload }),
+    {
+      invalidate: [qk.admin("clinic", id), qk.admin("clinics"), qk.admin("overview"), qk.admin("audit")],
+      success: "Clinic updated",
+    },
+  );
+
+  const softDelete = useApiMutation(
+    () => api(`/api/admin/clinics/${id}/delete`, { method: "POST" }),
+    { invalidate: [qk.admin("clinic", id), qk.admin("clinics"), qk.admin("overview")], success: "Clinic soft deleted (30-day purge timer started)" },
+  );
+
+  const restore = useApiMutation(
+    () => api(`/api/admin/clinics/${id}/restore`, { method: "POST" }),
+    { invalidate: [qk.admin("clinic", id), qk.admin("clinics"), qk.admin("overview")], success: "Clinic restored" },
+  );
+
+  const cloneMut = useApiMutation(
+    () => api(`/api/admin/clinics/${id}/clone`, { method: "POST", body: { sourceClinicId: cloneSourceId } }),
+    { invalidate: [qk.admin("clinic", id), qk.admin("audit")], success: "Settings cloned into clinic" },
+  );
+
+  const inviteAction = useApiMutation(
+    (body: { action: "send"; ownerName: string; ownerEmail: string } | { action: "resend"; inviteId: string } | { action: "revoke"; inviteId: string }) =>
+      api(`/api/admin/clinics/${id}`, { method: "POST", body }),
+    {
+      invalidate: [qk.admin("clinic", id), qk.admin("clinics"), qk.admin("overview")],
+      success: "Owner invite updated",
+      onSuccess: () => setNewOwner({ name: "", email: "" }),
+    },
+  );
+
+  if (detailQ.isLoading) return <LoadingState label="Loading clinic..." />;
+  if (detailQ.isError || !detailQ.data) return <ErrorState onRetry={() => detailQ.refetch()} />;
+
+  const { clinic, plan, users, invites, auditTrail } = detailQ.data;
+  const plans = plansQ.data ?? [];
+  const groups = groupsQ.data ?? [];
+  const otherClinics = (allClinicsQ.data?.items ?? []).filter((c) => c.id !== clinic.id);
 
   return (
     <div className="space-y-6">
-      <Link href="/admin/clinics" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-        <ArrowLeft className="h-4 w-4" aria-hidden /> All clinics
-      </Link>
+      <div>
+        <Link href="/admin/clinics" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline">
+          <ArrowLeft className="h-4 w-4" aria-hidden /> Back to Clinics
+        </Link>
+      </div>
+
       <PageHeader
         title={clinic.name}
-        description={`${clinic.specialty[0].toUpperCase()}${clinic.specialty.slice(1)} · ${clinic.timeZone} · created ${format(new Date(clinic.createdAt), "MMM d, yyyy")}`}
+        description={`Slug: /${clinic.slug} | Plan: ${plan.name} | Time zone: ${clinic.timeZone}`}
         actions={
-          <>
-            <ClinicStatusBadge status={clinic.status} deleted={!!clinic.deletedAt} />
-            {!clinic.deletedAt && <ImpersonateButton clinicId={clinic.id} clinicName={clinic.name} />}
-            <ClinicActions clinic={clinic} showView={false} />
-          </>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={clinic.deletedAt ? "danger" : clinic.status === "active" ? "success" : "warning"}>
+              {clinic.deletedAt ? "Soft deleted" : clinic.status}
+            </Badge>
+            {canWrite && !clinic.deletedAt && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => patchClinic.mutate({ status: clinic.status === "suspended" ? "active" : "suspended" })}
+                disabled={patchClinic.isPending}
+              >
+                {clinic.status === "suspended" ? "Reactivate clinic" : "Suspend clinic"}
+              </Button>
+            )}
+            {canDelete &&
+              (clinic.deletedAt ? (
+                <Button variant="outline" size="sm" onClick={() => restore.mutate()} disabled={restore.isPending}>
+                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Restore clinic
+                </Button>
+              ) : (
+                <Button variant="destructive" size="sm" onClick={() => softDelete.mutate()} disabled={softDelete.isPending}>
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Soft delete
+                </Button>
+              ))}
+          </div>
         }
       />
-      {clinic.deletedAt && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-900">Deleted {formatDistanceToNow(new Date(clinic.deletedAt), { addSuffix: true })}. {daysLeftToRestore(clinic.deletedAt)} days left to restore.</p>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <StatCard label="Bookings (30d)" value={row?.bookings ?? "—"} />
-        <StatCard label="Conversion" value={row ? `${row.conversion}%` : "—"} />
-        <StatCard label="Show rate" value={row ? `${row.showRate}%` : "—"} />
-        <StatCard label="MRR" value={clinic.status === "active" ? currency(plan.priceMonthly) : "$0"} hint={plan.name} />
-        <StatCard label="Providers / reasons" value={`${counts.providers} / ${counts.reasons}`} />
+      <ReadOnlyBanner perm="clinics:write" />
+
+      {clinic.deletedAt && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950">
+          This clinic was soft-deleted on {clinic.deletedAt.slice(0, 10)} and will be permanently purged after 30 days unless restored.
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-7">
+          <CardHeader>
+            <CardTitle className="text-base">Clinic profile & grouping</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                patchClinic.mutate({ ...edit, groupId: edit.groupId || null });
+              }}
+              className="grid gap-4 sm:grid-cols-2"
+            >
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="cd-name">Name</Label>
+                <Input id="cd-name" disabled={!canWrite} value={edit.name} onChange={(e) => setEdit((s) => ({ ...s, name: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-slug">Slug</Label>
+                <Input id="cd-slug" disabled={!canWrite} value={edit.slug} onChange={(e) => setEdit((s) => ({ ...s, slug: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-spec">Specialty</Label>
+                <select
+                  id="cd-spec"
+                  disabled={!canWrite}
+                  value={edit.specialty}
+                  onChange={(e) => setEdit((s) => ({ ...s, specialty: e.target.value }))}
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                >
+                  <option value="dental">Dental</option>
+                  <option value="physio">Physiotherapy</option>
+                  <option value="dermatology">Dermatology</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-country">Country</Label>
+                <Input id="cd-country" disabled={!canWrite} value={edit.country} onChange={(e) => setEdit((s) => ({ ...s, country: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-currency">Currency</Label>
+                <Input id="cd-currency" disabled={!canWrite} value={edit.currency} onChange={(e) => setEdit((s) => ({ ...s, currency: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-tz">Time zone</Label>
+                <Input id="cd-tz" disabled={!canWrite} value={edit.timeZone} onChange={(e) => setEdit((s) => ({ ...s, timeZone: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-phone">Phone</Label>
+                <Input id="cd-phone" disabled={!canWrite} value={edit.phone} onChange={(e) => setEdit((s) => ({ ...s, phone: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="cd-addr">Address</Label>
+                <Input id="cd-addr" disabled={!canWrite} value={edit.address} onChange={(e) => setEdit((s) => ({ ...s, address: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-group">Clinic group</Label>
+                <select
+                  id="cd-group"
+                  disabled={!canWrite}
+                  value={edit.groupId}
+                  onChange={(e) => setEdit((s) => ({ ...s, groupId: e.target.value }))}
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                >
+                  <option value="">Independent</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cd-plan">Subscription plan</Label>
+                <select
+                  id="cd-plan"
+                  disabled={!canBilling}
+                  value={clinic.planId}
+                  onChange={(e) => patchClinic.mutate({ planId: e.target.value })}
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                >
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {canWrite && (
+                <div className="sm:col-span-2">
+                  <Button type="submit" disabled={patchClinic.isPending}>
+                    {patchClinic.isPending ? "Saving..." : "Save changes"}
+                  </Button>
+                </div>
+              )}
+            </form>
+          </CardContent>
+        </Card>
+
+        <div className="space-y-6 lg:col-span-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Copy className="h-4 w-4" aria-hidden /> Clone settings from clinic
+              </CardTitle>
+              <CardDescription>Copy branding, hours, settings and published booking flow from another clinic.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex gap-2">
+              <select
+                aria-label="Source clinic"
+                disabled={!canWrite}
+                value={cloneSourceId}
+                onChange={(e) => setCloneSourceId(e.target.value)}
+                className="h-9 flex-1 rounded-md border bg-background px-3 text-sm"
+              >
+                <option value="">Select source clinic...</option>
+                {otherClinics.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <Button disabled={!canWrite || !cloneSourceId || cloneMut.isPending} onClick={() => cloneMut.mutate()}>
+                Clone
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Mail className="h-4 w-4" aria-hidden /> Clinic owner invites
+              </CardTitle>
+              <CardDescription>Resend or revoke pending 7-day setup invitations, or invite a new owner.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {invites.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No owner invitations recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {invites.map((inv) => {
+                    const pending = !inv.acceptedAt && !inv.revokedAt;
+                    return (
+                      <div key={inv.id} className="flex items-center justify-between gap-2 rounded-md border p-2.5 text-xs">
+                        <div>
+                          <p className="font-medium">{inv.name} ({inv.email})</p>
+                          <p className="text-muted-foreground">
+                            {inv.acceptedAt
+                              ? `Accepted ${inv.acceptedAt.slice(0, 10)}`
+                              : inv.revokedAt
+                                ? `Revoked ${inv.revokedAt.slice(0, 10)}`
+                                : `Expires ${inv.expiresAt.slice(0, 10)}`}
+                          </p>
+                        </div>
+                        {canWrite && pending && (
+                          <div className="flex gap-1">
+                            <Button size="sm" variant="outline" onClick={() => inviteAction.mutate({ action: "resend", inviteId: inv.id })}>
+                              Resend
+                            </Button>
+                            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => inviteAction.mutate({ action: "revoke", inviteId: inv.id })}>
+                              Revoke
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {canWrite && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    inviteAction.mutate({ action: "send", ownerName: newOwner.name, ownerEmail: newOwner.email });
+                  }}
+                  className="grid gap-2 border-t pt-3"
+                >
+                  <p className="text-xs font-semibold">Send owner invite</p>
+                  <Input placeholder="Owner full name" required value={newOwner.name} onChange={(e) => setNewOwner((o) => ({ ...o, name: e.target.value }))} />
+                  <Input type="email" placeholder="owner@clinic.com" required value={newOwner.email} onChange={(e) => setNewOwner((o) => ({ ...o, email: e.target.value }))} />
+                  <Button type="submit" size="sm" disabled={inviteAction.isPending}>
+                    <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Send invite email
+                  </Button>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Section title="Overview">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">Booking link</dt>
-            <dd>
-              <Link href={`/book/${clinic.slug}`} className="inline-flex items-center gap-1 text-primary hover:underline" target="_blank">
-                /book/{clinic.slug} <ExternalLink className="h-3 w-3" aria-hidden />
-              </Link>
-            </dd>
-            <dt className="text-muted-foreground">Owner</dt>
-            <dd>{owner ? `${owner.name} (${owner.email})` : "—"}</dd>
-            <dt className="text-muted-foreground">Group</dt>
-            <dd>{group?.name ?? "—"}</dd>
-            <dt className="text-muted-foreground">Contact</dt>
-            <dd>{clinic.phone} · {clinic.email}</dd>
-            <dt className="text-muted-foreground">Address</dt>
-            <dd>{clinic.address}</dd>
-            <dt className="text-muted-foreground">Booking widget</dt>
-            <dd>theme {clinic.branding.theme.replace("_", " ")} · {counts.appointments} appointments on record</dd>
-            <dt className="text-muted-foreground">SMS (10DLC)</dt>
-            <dd className="capitalize">{clinic.smsRegistration.replace("_", " ")} · {clinic.smsCreditsUsed}/{plan.limits.smsCredits} credits</dd>
-            <dt className="text-muted-foreground">PMS</dt>
-            <dd>{clinic.pms.name} {clinic.pms.connected ? "(connected)" : "(not connected)"} {clinic.pms.syncError && <Badge variant="danger">{clinic.pms.syncError}</Badge>}</dd>
-            <dt className="text-muted-foreground">Failed messages</dt>
-            <dd>{counts.failedMessages}</dd>
-            <dt className="text-muted-foreground">Last booking</dt>
-            <dd>{counts.lastBookingAt ? formatDistanceToNow(new Date(counts.lastBookingAt), { addSuffix: true }) : "Never"}</dd>
-            <dt className="text-muted-foreground">Last login</dt>
-            <dd>{clinic.lastLoginAt ? formatDistanceToNow(new Date(clinic.lastLoginAt), { addSuffix: true }) : "Never"}</dd>
-            {clinic.trialEndsAt && clinic.status === "trial" && (
-              <>
-                <dt className="text-muted-foreground">Trial ends</dt>
-                <dd>{format(new Date(clinic.trialEndsAt), "MMM d, yyyy")}</dd>
-              </>
-            )}
-          </dl>
-        </Section>
-
-        <Section title="Feature flags" description="Plan modules plus per-clinic overrides." actions={<Button asChild size="sm" variant="outline"><Link href="/admin/features">Edit flags</Link></Button>}>
-          <ul className="divide-y text-sm">
-            {(Object.keys(FEATURE_LABELS) as FeatureKey[]).map((k) => {
-              const on = features[k];
-              const override = clinic.featureOverrides[k];
-              return (
-                <li key={k} className="flex items-center justify-between py-2">
-                  <span>{FEATURE_LABELS[k]}</span>
-                  <span className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">{override === undefined ? `from ${plan.name}` : "clinic override"}</span>
-                    <Badge variant={on ? "success" : "muted"}>{on ? "On" : "Off"}</Badge>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </Section>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Section title="Users with access">
-          <ListState items={users} emptyTitle="No users yet">
-            {(list) => (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Clinic team members</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {users.length === 0 ? (
+              <EmptyState title="No active clinic users yet" description="Once the clinic owner accepts their invite, team accounts appear here." />
+            ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Name</TableHead>
+                    <TableHead>Email</TableHead>
                     <TableHead>Role</TableHead>
-                    <TableHead>2FA</TableHead>
-                    <TableHead>Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {list.map((u) => (
+                  {users.map((u) => (
                     <TableRow key={u.id}>
-                      <TableCell>{u.name}<span className="block text-xs text-muted-foreground">{u.email}</span></TableCell>
-                      <TableCell>{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS] ?? u.role}</TableCell>
-                      <TableCell>{u.twoFactor ? <Badge variant="success">On</Badge> : <Badge variant="muted">Off</Badge>}</TableCell>
-                      <TableCell>{u.active ? "Active" : "Deactivated"}</TableCell>
+                      <TableCell className="font-medium">{u.name}</TableCell>
+                      <TableCell>{u.email}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline">{u.role}</Badge>
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
             )}
-          </ListState>
-        </Section>
-        <Section title="Recent activity" actions={<Button asChild size="sm" variant="outline"><Link href="/admin/audit">Audit log</Link></Button>}>
-          <ListState items={audit.data ?? []} loading={audit.isLoading} emptyTitle="No activity logged">
-            {(list) => (
-              <ul className="divide-y text-sm">
-                {list.map((a) => (
-                  <li key={a.id} className="py-2">
-                    <p><strong>{a.actorName}</strong> {a.action.toLowerCase()} <span className="text-muted-foreground">· {a.target}</span></p>
-                    <p className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(a.at), { addSuffix: true })} · {a.ip}{a.details ? ` · ${a.details}` : ""}</p>
-                  </li>
-                ))}
-              </ul>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Clinic audit trail</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {auditTrail.length === 0 ? (
+              <EmptyState title="No clinic audit events yet" />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Action</TableHead>
+                    <TableHead>By</TableHead>
+                    <TableHead>Time</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {auditTrail.map((a) => (
+                    <TableRow key={a.id}>
+                      <TableCell className="font-medium">{a.action}</TableCell>
+                      <TableCell>{a.actorName}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{new Date(a.at).toLocaleString()}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
-          </ListState>
-        </Section>
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

@@ -1,133 +1,197 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Mail, MessageSquare, RefreshCw, ServerCrash } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { currency } from "@/lib/utils";
-import { useAdminClinics, useAdminOverview, useAdminPlans } from "@/lib/api/admin";
+import { AlertTriangle, CheckCircle2, Circle, Mail, ShieldCheck, Building2, Users } from "lucide-react";
+import { useAdminOverview } from "@/lib/api/admin";
+import { RequirePlatformPermission } from "@/components/admin/shell";
 import { PageHeader, StatCard } from "@/components/shared/page-header";
-import { ErrorState, ListState, LoadingState } from "@/components/shared/states";
+import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
 import { Badge } from "@/components/ui/badge";
-import { AdminGuard, ResetDemoButton, Section } from "@/components/admin-pages/common";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
-export default function AdminDashboard() {
+export default function AdminOverviewPage() {
   return (
-    <AdminGuard perm="admin:access">
-      <Dashboard />
-    </AdminGuard>
+    <RequirePlatformPermission perm="clinics:read">
+      <OverviewContent />
+    </RequirePlatformPermission>
   );
 }
 
-function Dashboard() {
-  const overview = useAdminOverview();
-  const clinics = useAdminClinics();
-  const plans = useAdminPlans();
-  if (overview.isError) return <ErrorState onRetry={() => overview.refetch()} />;
-  if (!overview.data) return <LoadingState label="Loading dashboard…" />;
-  const data = overview.data;
-  const usage = (clinics.data ?? [])
-    .filter((c) => !c.deletedAt && c.status !== "churned")
-    .map((c) => ({ name: c.name.split(" ").slice(0, 2).join(" "), id: c.id, sms: c.smsCreditsUsed, credits: plans.data?.find((p) => p.id === c.planId)?.limits.smsCredits ?? 0, emails: c.emailsSent }));
+function OverviewContent() {
+  const q = useAdminOverview();
+  if (q.isLoading) return <LoadingState label="Loading platform overview..." />;
+  if (q.isError || !q.data) return <ErrorState onRetry={() => q.refetch()} />;
 
-  const alerts = [
-    ...(data.alerts.failedMessages ? [{ id: "failed", icon: MessageSquare, tone: "danger" as const, text: `${data.alerts.failedMessages} failed or bounced messages in the last 7 days`, href: "/admin/messaging" }] : []),
-    ...data.alerts.syncErrors.map((c) => ({ id: `sync-${c.clinicId}`, icon: ServerCrash, tone: "warning" as const, text: `${c.name}: PMS sync error (${c.error})`, href: "/admin/integrations" })),
-    ...data.alerts.zeroBookings.map((c) => ({ id: `zero-${c.clinicId}`, icon: AlertTriangle, tone: "warning" as const, text: `${c.name}: zero bookings in 7 days`, href: `/admin/clinics/${c.clinicId}` })),
+  const { clinicsByStatus, platformUsers, pendingInvites, queuedEmails, failedEmailsLast24h, setupChecklist, recentAudit } = q.data;
+
+  const checklistItems = [
+    {
+      done: setupChecklist.smtpConfigured,
+      label: setupChecklist.smtpConfigured ? "SMTP server configured" : "SMTP server not configured (using terminal console driver)",
+      href: "/admin/system",
+      cta: "Check System",
+    },
+    {
+      done: setupChecklist.twoFactorEnabled,
+      label: "Two-factor authentication active on your account",
+      href: "/admin/account",
+      cta: "Manage 2FA",
+    },
+    {
+      done: setupChecklist.firstClinicRegistered,
+      label: setupChecklist.firstClinicRegistered ? "At least one clinic registered" : "Register your first clinic",
+      href: "/admin/clinics",
+      cta: "Open Clinics",
+    },
   ];
-  const pts = (a: number, b: number) => Math.round((a - b) * 10) / 10;
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Platform dashboard" description="Last 30 days compared with the 30 days before." actions={<ResetDemoButton />} />
+      <PageHeader
+        title="Platform overview"
+        description="Live operational counts from PostgreSQL, email queue status and recent security events."
+        actions={
+          <Button asChild size="sm">
+            <Link href="/admin/clinics">Manage clinics</Link>
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Active clinics" value={data.clinics.active} />
-        <StatCard label="Trial" value={data.clinics.trial} />
-        <StatCard label="Paused" value={data.clinics.paused + data.clinics.suspended} hint={data.clinics.suspended ? `${data.clinics.suspended} suspended` : undefined} />
-        <StatCard label="Churned" value={data.clinics.churned} />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <StatCard
+          label="Clinics"
+          value={clinicsByStatus.total}
+          hint={`${clinicsByStatus.active} active, ${clinicsByStatus.trial} trial, ${clinicsByStatus.suspended} suspended`}
+        />
+        <StatCard label="Platform users" value={platformUsers} hint="Admin, support & billing staff" />
+        <StatCard label="Pending invites" value={pendingInvites} hint="Unaccepted 7-day links" />
+        <StatCard label="Queued emails" value={queuedEmails} hint="Pending in SMTP worker" />
+        <StatCard
+          label="Failed emails (24h)"
+          value={failedEmailsLast24h}
+          hint={failedEmailsLast24h > 0 ? "Review in Messaging tab" : "No failures"}
+        />
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <StatCard label="Platform bookings" value={data.bookings.current} trend={data.bookings.changePct} hint={`vs ${data.bookings.previous} last period`} />
-        <StatCard label="Conversion rate" value={`${data.conversion.current}%`} trend={pts(data.conversion.current, data.conversion.previous)} hint={`vs ${data.conversion.previous}% (pts)`} />
-        <StatCard label="Show rate" value={`${data.showRate.current}%`} trend={pts(data.showRate.current, data.showRate.previous)} hint={`vs ${data.showRate.previous}% (pts)`} />
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="MRR" value={currency(data.revenue.mrr)} hint="Active clinics; trials are $0" />
-        <StatCard label="New MRR (30d)" value={currency(data.revenue.newMrr)} />
-        <StatCard label="Churned MRR" value={currency(data.revenue.churnedMrr)} />
-        <Link href="/admin/billing" className="rounded-lg focus-visible:ring-2">
-          <StatCard label="Overdue invoices" value={data.revenue.overdueInvoices} hint={currency(data.revenue.overdueAmount)} />
-        </Link>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Section title="Health alerts" description="Failed messages, sync errors and quiet clinics.">
-          <ListState items={alerts} emptyTitle="All clear" emptyDescription="No failed messages, sync errors or quiet clinics.">
-            {(list) => (
-              <ul className="divide-y">
-                {list.map((a) => (
-                  <li key={a.id}>
-                    <Link href={a.href} className="flex items-start gap-3 py-2.5 text-sm hover:underline">
-                      <a.icon className={a.tone === "danger" ? "mt-0.5 h-4 w-4 shrink-0 text-destructive" : "mt-0.5 h-4 w-4 shrink-0 text-amber-700"} aria-hidden />
-                      {a.text}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </ListState>
-          {alerts.length === 0 && (
-            <p className="mt-2 flex items-center gap-1 text-xs text-green-800">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Systems healthy
-            </p>
-          )}
-        </Section>
-
-        <Section title="SMS and email usage" description={`SMS credits used this cycle vs plan credits (${data.usage.smsUsed}/${data.usage.smsCredits} platform-wide, ${data.usage.emailsSent} emails).`}>
-          <ListState items={usage} emptyTitle="No billable clinics" loading={clinics.isLoading}>
-            {(list) => (
-              <>
-                <div className="h-48" aria-hidden>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={list} margin={{ left: -16 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="sms" name="SMS used" fill="#0f766e" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="credits" name="SMS credits" fill="#cbd5e1" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+      <div className="grid gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
+              Platform readiness checklist
+            </CardTitle>
+            <CardDescription>Verify email transport, operator security and clinic onboarding.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {checklistItems.map((item) => (
+              <div key={item.label} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+                <div className="flex items-center gap-2.5">
+                  {item.done ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden />
+                  ) : (
+                    <Circle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+                  )}
+                  <span>{item.label}</span>
                 </div>
-                <ul className="mt-3 space-y-2 text-sm">
-                  {list.map((u) => {
-                    const pctUsed = u.credits ? Math.round((u.sms / u.credits) * 100) : 0;
-                    return (
-                      <li key={u.id} className="flex flex-wrap items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate">{u.name}</span>
-                        <span className="flex items-center gap-1 text-xs"><MessageSquare className="h-3 w-3" aria-hidden />{u.sms}/{u.credits}</span>
-                        <Badge variant={pctUsed > 90 ? "danger" : pctUsed > 70 ? "warning" : "success"}>{pctUsed}%</Badge>
-                        <span className="flex items-center gap-1 text-xs text-muted-foreground"><Mail className="h-3 w-3" aria-hidden />{u.emails} emails</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={item.href}>{item.cta}</Link>
+                </Button>
+              </div>
+            ))}
+
+            <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg border bg-muted/30 p-3 text-center text-xs">
+              <div>
+                <p className="font-semibold text-foreground">{clinicsByStatus.active}</p>
+                <p className="text-muted-foreground">Active</p>
+              </div>
+              <div>
+                <p className="font-semibold text-foreground">{clinicsByStatus.suspended}</p>
+                <p className="text-muted-foreground">Suspended</p>
+              </div>
+              <div>
+                <p className="font-semibold text-foreground">{clinicsByStatus.deleted}</p>
+                <p className="text-muted-foreground">Soft-deleted</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-7">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">Recent audit activity</CardTitle>
+              <CardDescription>Latest privileged actions recorded across the platform.</CardDescription>
+            </div>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/audit">Full audit log</Link>
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {recentAudit.length === 0 ? (
+              <EmptyState
+                title="No audit events yet"
+                description="Sign-ins, clinic provisioning, role changes and settings updates will appear here automatically."
+              />
+            ) : (
+              <div className="divide-y">
+                {recentAudit.map((entry) => (
+                  <div key={entry.id} className="flex items-start justify-between gap-4 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">{entry.action}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {entry.actorName} on {entry.target}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <Badge variant="muted">{entry.category}</Badge>
+                      <p className="mt-1 text-[11px] text-muted-foreground">{new Date(entry.at).toLocaleString()}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-          </ListState>
-        </Section>
+          </CardContent>
+        </Card>
       </div>
 
-      <Section title="Demo data" description="Restore the database to its seeded state (clinics, 60 days of appointments, messages, tickets). DEMO_MODE only.">
-        <div className="flex flex-wrap items-center gap-3">
-          <ResetDemoButton />
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <RefreshCw className="h-3 w-3" aria-hidden /> Numbers refresh from the database on every visit.
-          </span>
+      {failedEmailsLast24h > 0 && (
+        <div className="flex items-center justify-between gap-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-700" aria-hidden />
+            <span>{failedEmailsLast24h} email(s) failed in the last 24 hours. Inspect errors or retry delivery.</span>
+          </div>
+          <Button asChild size="sm" variant="outline">
+            <Link href="/admin/messaging">
+              <Mail className="mr-1.5 h-3.5 w-3.5" /> Open Messaging
+            </Link>
+          </Button>
         </div>
-      </Section>
+      )}
+
+      {clinicsByStatus.total === 0 && (
+        <Card className="border-dashed">
+          <CardContent className="flex flex-col items-center justify-between gap-4 p-6 sm:flex-row">
+            <div className="flex items-center gap-3">
+              <Building2 className="h-8 w-8 text-primary" aria-hidden />
+              <div>
+                <p className="font-semibold">Fresh workspace ready</p>
+                <p className="text-sm text-muted-foreground">Start by registering your first clinic or inviting additional platform team members.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href="/admin/users">
+                  <Users className="mr-1.5 h-3.5 w-3.5" /> Invite platform user
+                </Link>
+              </Button>
+              <Button asChild size="sm">
+                <Link href="/admin/clinics">Register first clinic</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

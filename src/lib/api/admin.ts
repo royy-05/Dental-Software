@@ -40,17 +40,26 @@ export interface AdminClinicListResponse {
 export interface AdminClinicDetail {
   clinic: Clinic;
   plan: Plan;
-  users: { id: string; name: string; email: string; role: string; active: boolean; twoFactor: boolean; lastLoginAt: string | null }[];
-  pendingInvites: { id: string; email: string; name: string; role: string; invitedByName: string; expiresAt: string; createdAt: string; expired: boolean }[];
-  audit: AuditEntry[];
-  counts: { appointments: number; providers: number; reasons: number };
+  features: Record<FeatureKey, boolean>;
+  users: (User & { role: string })[];
+  invites: {
+    id: string;
+    email: string;
+    name: string;
+    invitedByName: string;
+    expiresAt: string;
+    acceptedAt: string | null;
+    revokedAt: string | null;
+    createdAt: string;
+  }[];
+  auditTrail: AuditEntry[];
 }
 
 export interface AdminGroupItem extends ClinicGroup {
-  contactEmail: string;
-  contactPhone: string;
-  createdAt: string;
-  clinics: { id: string; name: string; slug: string; status: string }[];
+  contactEmail?: string;
+  contactPhone?: string;
+  createdAt?: string;
+  users: { id: string; name: string; email: string }[];
 }
 
 export interface AdminInvoiceItem extends Invoice {

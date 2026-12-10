@@ -1,307 +1,271 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { format } from "date-fns";
-import { Trash2 } from "lucide-react";
-import type { Clinic, DeliveryStatus, MessageLog, PlatformSettings } from "@/types";
+import { useState } from "react";
+import { Mail, MessageSquareOff, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { qk, useApiMutation } from "@/lib/api/session";
-import { useAdminClinics, useAdminMessages, useAdminOptOuts, useAdminPlans, useAdminSettings } from "@/lib/api/admin";
+import { useAdminMessaging, type AdminLibraryTemplate } from "@/lib/api/admin";
+import { RequirePlatformPermission } from "@/components/admin/shell";
 import { PageHeader } from "@/components/shared/page-header";
-import { ListState, LoadingState } from "@/components/shared/states";
-import { usePhiText } from "@/components/shared/phi";
-import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SmsSimulator } from "@/components/messaging/sms-simulator";
-import { AdminGuard, Field, NativeSelect, Section, useAdminCan } from "@/components/admin-pages/common";
-import { ReadOnlyNotice } from "@/components/admin/shell";
+import { Textarea } from "@/components/ui/textarea";
 
-const REG_VARIANT: Record<Clinic["smsRegistration"], BadgeProps["variant"]> = { approved: "success", pending: "warning", rejected: "danger", not_started: "muted" };
-const DELIVERY_VARIANT: Record<DeliveryStatus, BadgeProps["variant"]> = { queued: "muted", scheduled: "info", sent: "secondary", delivered: "success", opened: "violet", failed: "danger", bounced: "warning", skipped: "muted" };
-const ADMIN_KEYS = [qk.admin()];
+const PREVIEW_VARS: Record<string, string> = {
+  "{{name}}": "Dr. Nadia Al Mansoor",
+  "{{inviter_name}}": "Platform Admin",
+  "{{role}}": "Clinic Owner",
+  "{{clinic_name}}": "Crescent Dental Dubai",
+  "{{practice_name}}": "Crescent Dental Dubai",
+  "{{patient_name}}": "Amina Patel",
+  "{{rfv_name}}": "Consultation",
+  "{{apt_date}}": "2026-12-18",
+  "{{start_time}}": "10:30",
+  "{{provider_name}}": "Dr. Nadia Al Mansoor",
+  "{{action_url}}": "https://app.kivihealth.example/admin/invite/sample",
+  "{{reschedule_link}}": "https://app.kivihealth.example/book/crescent/manage/sample",
+  "{{ip}}": "198.51.100.14",
+  "{{device}}": "Chrome on Windows",
+  "{{at}}": "2026-12-11 09:42 UTC",
+  "{{changed_at}}": "2026-12-11 09:42 UTC",
+};
 
-export default function MessagingPage() {
+function renderPreview(text: string) {
+  let out = text;
+  for (const [k, v] of Object.entries(PREVIEW_VARS)) {
+    out = out.split(k).join(v);
+  }
+  return out;
+}
+
+export default function AdminMessagingPage() {
   return (
-    <AdminGuard perm="admin:messaging:view">
-      <PageHeader title="Messaging" description="Email goes through the configured email driver; SMS uses the mock driver until a provider is chosen (Phase 2B)." />
-      <ReadOnlyNotice perm="admin:messaging:edit" />
-      <Tabs defaultValue="log">
-        <TabsList>
-          <TabsTrigger value="log">Delivery log</TabsTrigger>
-          <TabsTrigger value="simulator">Two-way SMS</TabsTrigger>
-          <TabsTrigger value="clinics">10DLC & credits</TabsTrigger>
-          <TabsTrigger value="optouts">Bounces & opt-outs</TabsTrigger>
-          <TabsTrigger value="providers">Providers & quiet hours</TabsTrigger>
-        </TabsList>
-        <TabsContent value="log">
-          <Section title="Delivery log" description="Every booking, cancel and reschedule writes email and SMS entries. Click a row for the full message.">
-            <PlatformDeliveryLog />
-          </Section>
-        </TabsContent>
-        <TabsContent value="simulator"><Simulator /></TabsContent>
-        <TabsContent value="clinics"><ClinicRegistration /></TabsContent>
-        <TabsContent value="optouts"><OptOuts /></TabsContent>
-        <TabsContent value="providers"><ProviderSettings /></TabsContent>
-      </Tabs>
-    </AdminGuard>
+    <RequirePlatformPermission perm="messaging:write">
+      <MessagingContent />
+    </RequirePlatformPermission>
   );
 }
 
-function PlatformDeliveryLog() {
-  const clinics = useAdminClinics().data ?? [];
-  const [clinicId, setClinicId] = useState("");
-  const [channel, setChannel] = useState<"" | "email" | "sms">("");
-  const [status, setStatus] = useState("");
-  const q = useAdminMessages({ clinicId: clinicId || undefined, channel: channel || undefined, status: status || undefined, limit: 300 });
-  const [open, setOpen] = useState<MessageLog | null>(null);
-  const phi = usePhiText();
-  const name = (id: string) => clinics.find((c) => c.id === id)?.name ?? id;
+function MessagingContent() {
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+
+  const q = useAdminMessaging({ status: statusFilter, q: search || undefined, page });
+
+  const [editing, setEditing] = useState<AdminLibraryTemplate | null>(null);
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [enabled, setEnabled] = useState(true);
+
+  const saveTpl = useApiMutation(
+    () => api("/api/admin/messaging", { method: "PATCH", body: { id: editing?.id, subject, body, enabled } }),
+    { invalidate: [qk.admin("messaging"), qk.admin("lib-templates")], success: "Email template saved", onSuccess: () => setEditing(null) },
+  );
+
+  const retryEmail = useApiMutation(
+    (id: string) => api(`/api/admin/messages/${id}/retry`, { method: "POST" }),
+    { invalidate: [qk.admin("messaging"), qk.admin("overview")], success: "Queued email for retry" },
+  );
+
+  if (q.isLoading) return <LoadingState label="Loading messaging & delivery logs..." />;
+  if (q.isError || !q.data) return <ErrorState onRetry={() => q.refetch()} />;
+
+  const { smtp, templates, logs } = q.data;
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        <NativeSelect aria-label="Clinic" className="h-9" value={clinicId} onChange={(e) => setClinicId(e.target.value)}>
-          <option value="">All clinics</option>
-          {clinics.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </NativeSelect>
-        <NativeSelect aria-label="Channel" className="h-9" value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}>
-          <option value="">Email and SMS</option>
-          <option value="email">Email</option>
-          <option value="sms">SMS</option>
-        </NativeSelect>
-        <NativeSelect aria-label="Status" className="h-9" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">All statuses</option>
-          {(Object.keys(DELIVERY_VARIANT) as DeliveryStatus[]).map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
-        </NativeSelect>
-      </div>
-      <ListState items={q.data ?? []} loading={q.isLoading} emptyTitle="No messages match">
-        {(list) => (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>When</TableHead>
-                <TableHead>Clinic</TableHead>
-                <TableHead>Channel</TableHead>
-                <TableHead>To</TableHead>
-                <TableHead>Event</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.map((m) => (
-                <TableRow key={m.id} className="cursor-pointer" onClick={() => setOpen(m)}>
-                  <TableCell className="whitespace-nowrap text-xs">{format(new Date(m.createdAt), "MMM d, h:mm a")}</TableCell>
-                  <TableCell className="text-sm">{name(m.clinicId)}</TableCell>
-                  <TableCell className="text-xs uppercase">{m.channel}{m.direction === "inbound" ? " (in)" : ""}</TableCell>
-                  <TableCell className="text-xs">{m.recipientType === "patient" ? phi(m.to) : m.to}</TableCell>
-                  <TableCell className="text-xs">{m.event.replace(/_/g, " ")}</TableCell>
-                  <TableCell>
-                    <Badge variant={DELIVERY_VARIANT[m.status]} className="capitalize">{m.status}</Badge>
-                    {m.error && <span className="block max-w-[200px] truncate text-xs text-muted-foreground">{m.error}</span>}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </ListState>
-      <Dialog open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader><DialogTitle>{open?.subject ?? open?.event.replace(/_/g, " ")}</DialogTitle></DialogHeader>
-          {open && (
-            <div className="grid gap-2 text-sm">
-              <p className="text-xs text-muted-foreground">{open.channel.toUpperCase()} · to {open.recipientType === "patient" ? phi(open.to) : open.to} · {format(new Date(open.createdAt), "MMM d, yyyy h:mm a")} · {open.status}{open.scheduledFor ? ` · scheduled ${format(new Date(open.scheduledFor), "MMM d, h:mm a")}` : ""}</p>
-              <pre className="whitespace-pre-wrap rounded-md bg-muted p-3 text-sm">{open.recipientType === "patient" ? phi(open.body) : open.body}</pre>
-              {open.error && <p className="text-xs text-destructive">{open.error}</p>}
+    <div className="space-y-6">
+      <PageHeader
+        title="Messaging (Email)"
+        description="SMTP delivery status, editable global email templates and email delivery log."
+      />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Mail className="h-4 w-4 text-primary" aria-hidden /> Email transport (SMTP)
+              </CardTitle>
+              <Badge variant={smtp.configured ? "success" : "warning"}>
+                {smtp.configured ? "SMTP active" : "Console fallback"}
+              </Badge>
             </div>
-          )}
+            <CardDescription>
+              {smtp.configured
+                ? `Sending via ${smtp.host}:${smtp.port} (from ${smtp.from})`
+                : "SMTP_HOST is empty. Emails including invite and reset links print to the server terminal."}
+            </CardDescription>
+          </CardHeader>
+        </Card>
+
+        <Card className="bg-muted/30">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="flex items-center gap-2 text-base text-muted-foreground">
+                <MessageSquareOff className="h-4 w-4" aria-hidden /> SMS &amp; WhatsApp
+              </CardTitle>
+              <Badge variant="muted">Coming later</Badge>
+            </div>
+            <CardDescription>
+              SMS and WhatsApp messaging channels are intentionally disabled for this release and planned for a later phase.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+
+      <Tabs defaultValue="logs">
+        <TabsList>
+          <TabsTrigger value="logs">Delivery log ({logs.total})</TabsTrigger>
+          <TabsTrigger value="templates">Email templates ({templates.length})</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="logs" className="mt-4 space-y-4">
+          <div className="flex flex-wrap gap-3 rounded-lg border bg-white p-3">
+            <Input
+              placeholder="Search recipient, template or subject..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              className="w-full sm:w-64"
+            />
+            <select
+              aria-label="Filter email status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 rounded-md border bg-background px-3 text-sm"
+            >
+              <option value="all">All statuses</option>
+              <option value="queued">Queued</option>
+              <option value="sent">Sent</option>
+              <option value="failed">Failed</option>
+            </select>
+          </div>
+
+          <Card>
+            <CardContent className="p-0">
+              {logs.items.length === 0 ? (
+                <EmptyState icon={Mail} title="No emails logged yet" description="Invitations, password resets, security alerts and test emails appear here." />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Recipient</TableHead>
+                      <TableHead>Template</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Error</TableHead>
+                      <TableHead>Time</TableHead>
+                      <TableHead />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {logs.items.map((l) => (
+                      <TableRow key={l.id}>
+                        <TableCell>
+                          <div className="font-medium">{l.to}</div>
+                          <div className="max-w-xs truncate text-xs text-muted-foreground">{l.subject}</div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{l.templateKey}</TableCell>
+                        <TableCell>
+                          <Badge variant={l.status === "sent" ? "success" : l.status === "failed" ? "danger" : "info"}>{l.status}</Badge>
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate text-xs text-destructive">{l.error || "-"}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{new Date(l.createdAt).toLocaleString()}</TableCell>
+                        <TableCell className="text-right">
+                          {l.status === "failed" && (
+                            <Button size="sm" variant="outline" onClick={() => retryEmail.mutate(l.id)} disabled={retryEmail.isPending}>
+                              <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden /> Retry
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="templates" className="mt-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            {templates.map((t) => (
+              <Card key={t.id}>
+                <CardHeader className="flex flex-row items-start justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-base">{t.name || t.event}</CardTitle>
+                    <CardDescription className="font-mono text-xs">{t.event}</CardDescription>
+                  </div>
+                  <Badge variant={t.enabled ? "success" : "muted"}>{t.enabled ? "Enabled" : "Disabled"}</Badge>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  <p className="font-medium text-foreground">{t.subject}</p>
+                  <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 p-2.5 text-xs text-muted-foreground">{t.body}</pre>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setEditing(t);
+                      setSubject(t.subject);
+                      setBody(t.body);
+                      setEnabled(t.enabled);
+                    }}
+                  >
+                    Edit &amp; preview
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Edit template: {editing?.name || editing?.event}</DialogTitle>
+            <DialogDescription>Variables such as {"{{name}}"}, {"{{action_url}}"}, {"{{clinic_name}}"} render at send time.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Label>Enabled</Label>
+                <Switch checked={enabled} onCheckedChange={setEnabled} />
+              </div>
+              <div className="space-y-1">
+                <Label>Subject</Label>
+                <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label>Plain-text / message body</Label>
+                <Textarea rows={9} value={body} onChange={(e) => setBody(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-2 rounded-lg border bg-muted/20 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Sample preview</p>
+              <p className="text-sm font-semibold">{renderPreview(subject)}</p>
+              <pre className="whitespace-pre-wrap text-xs text-muted-foreground">{renderPreview(body)}</pre>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button onClick={() => saveTpl.mutate()} disabled={saveTpl.isPending}>Save template</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function Simulator() {
-  const clinicsQ = useAdminClinics();
-  const live = useMemo(() => (clinicsQ.data ?? []).filter((c) => !c.deletedAt && c.status !== "churned"), [clinicsQ.data]);
-  const [clinicId, setClinicId] = useState("");
-  const selected = clinicId || live[0]?.id || "";
-  return (
-    <Section title="Two-way SMS simulator" description="Act as a patient replying to a reminder (DEMO_MODE only). Reply C confirms the appointment; STOP and HELP are handled automatically. Production uses the same handler behind the SMS provider webhook.">
-      <div className="mb-4 max-w-xs">
-        <Field label="Clinic" htmlFor="sim-clinic">
-          <NativeSelect id="sim-clinic" value={selected} onChange={(e) => setClinicId(e.target.value)}>
-            {live.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </NativeSelect>
-        </Field>
-      </div>
-      {clinicsQ.isLoading && <LoadingState />}
-      {selected && <SmsSimulator key={selected} clinicId={selected} />}
-    </Section>
-  );
-}
-
-function ClinicRegistration() {
-  const clinicsQ = useAdminClinics();
-  const plans = useAdminPlans().data ?? [];
-  const canEdit = useAdminCan()("admin:messaging:edit");
-  const live = useMemo(() => (clinicsQ.data ?? []).filter((c) => !c.deletedAt), [clinicsQ.data]);
-  const regM = useApiMutation((v: { id: string; name: string; value: Clinic["smsRegistration"] }) => api(`/api/admin/clinics/${v.id}`, { method: "PATCH", body: { smsRegistration: v.value } }), {
-    invalidate: ADMIN_KEYS,
-    success: (_r, v) => `${v.name}: 10DLC ${v.value.replace("_", " ")}`,
-  });
-  return (
-    <Section title="SMS registration (US 10DLC) and credits" description="Credit limits come from the plan; usage resets each billing cycle.">
-      <ListState items={live} loading={clinicsQ.isLoading} emptyTitle="No clinics">
-        {(list) => (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Clinic</TableHead>
-                <TableHead>10DLC status</TableHead>
-                <TableHead>SMS used / limit</TableHead>
-                <TableHead>Emails sent</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.map((c) => {
-                const limit = plans.find((p) => p.id === c.planId)?.limits.smsCredits ?? 0;
-                const pct = limit ? Math.round((c.smsCreditsUsed / limit) * 100) : 0;
-                return (
-                  <TableRow key={c.id}>
-                    <TableCell className="font-medium">{c.name}</TableCell>
-                    <TableCell>
-                      {canEdit ? (
-                        <NativeSelect aria-label={`10DLC status for ${c.name}`} className="h-8 text-xs" value={c.smsRegistration} onChange={(e) => regM.mutate({ id: c.id, name: c.name, value: e.target.value as Clinic["smsRegistration"] })}>
-                          <option value="not_started">Not started</option>
-                          <option value="pending">Pending</option>
-                          <option value="approved">Approved</option>
-                          <option value="rejected">Rejected</option>
-                        </NativeSelect>
-                      ) : (
-                        <Badge variant={REG_VARIANT[c.smsRegistration]} className="capitalize">{c.smsRegistration.replace("_", " ")}</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <div className="h-2 w-24 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${c.name} SMS credit usage`}>
-                          <div className={pct > 90 ? "h-full bg-destructive" : "h-full bg-primary"} style={{ width: `${Math.min(100, pct)}%` }} />
-                        </div>
-                        <span className="text-xs tabular-nums">{c.smsCreditsUsed}/{limit}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="tabular-nums">{c.emailsSent}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        )}
-      </ListState>
-    </Section>
-  );
-}
-
-function OptOuts() {
-  const optOutsQ = useAdminOptOuts();
-  const bouncesQ = useAdminMessages({ status: "bounced", limit: 50 });
-  const clinics = useAdminClinics().data ?? [];
-  const canEdit = useAdminCan()("admin:messaging:edit");
-  const phi = usePhiText();
-  const name = (id: string) => clinics.find((c) => c.id === id)?.name ?? id;
-  const removeM = useApiMutation((id: string) => api(`/api/admin/opt-outs/${id}`, { method: "DELETE" }), { invalidate: ADMIN_KEYS, success: "Removed from opt-out list" });
-  return (
-    <div className="grid gap-6 lg:grid-cols-2">
-      <Section title="SMS opt-outs" description="Numbers that replied STOP. Texts to them are blocked.">
-        <ListState items={optOutsQ.data ?? []} loading={optOutsQ.isLoading} emptyTitle="No opt-outs">
-          {(list) => (
-            <ul className="divide-y text-sm">
-              {list.map((o) => (
-                <li key={o.id} className="flex items-center justify-between gap-2 py-2">
-                  <span>
-                    {phi(o.phone)} <span className="text-xs text-muted-foreground">· {name(o.clinicId)} · {format(new Date(o.at), "MMM d")} · {o.kind.replace("_", " ")}</span>
-                  </span>
-                  {canEdit && (
-                    <Button size="xs" variant="ghost" aria-label="Remove from opt-out list" onClick={() => removeM.mutate(o.id)}>
-                      <Trash2 />
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </ListState>
-      </Section>
-      <Section title="Email bounces" description="Bounced messages from the delivery log.">
-        <ListState items={bouncesQ.data ?? []} loading={bouncesQ.isLoading} emptyTitle="No bounces">
-          {(list) => (
-            <ul className="divide-y text-sm">
-              {list.map((m) => (
-                <li key={m.id} className="py-2">
-                  {phi(m.to)} <span className="text-xs text-muted-foreground">· {name(m.clinicId)} · {format(new Date(m.createdAt), "MMM d")} · {m.error}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </ListState>
-      </Section>
-    </div>
-  );
-}
-
-function ProviderSettings() {
-  const settings = useAdminSettings();
-  if (!settings.data) return <LoadingState />;
-  return <ProviderSettingsForm key={JSON.stringify(settings.data.messaging)} messaging={settings.data.messaging} />;
-}
-
-function ProviderSettingsForm({ messaging }: { messaging: PlatformSettings["messaging"] }) {
-  const canEdit = useAdminCan()("admin:messaging:edit");
-  const [v, setV] = useState<PlatformSettings["messaging"]>(messaging);
-  const [pool, setPool] = useState(messaging.smsNumberPool.join(", "));
-  const hours = Array.from({ length: 24 }, (_, i) => i);
-  const saveM = useApiMutation((body: PlatformSettings["messaging"]) => api("/api/admin/settings", { method: "PATCH", body: { messaging: body } }), { invalidate: ADMIN_KEYS, success: "Messaging settings saved" });
-  return (
-    <Section title="SMS and email providers" description="Email: Resend driver in production (EMAIL_DRIVER). SMS: mock driver until the provider is chosen; Twilio and MSG91 adapters are Phase 2B stubs.">
-      <form
-        className="grid gap-4 sm:grid-cols-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          saveM.mutate({ ...v, smsNumberPool: pool.split(",").map((s) => s.trim()).filter(Boolean) });
-        }}
-      >
-        <fieldset disabled={!canEdit} className="contents">
-          <Field label="Email provider" htmlFor="m-email">
-            <NativeSelect id="m-email" value={v.emailProvider} onChange={(e) => setV({ ...v, emailProvider: e.target.value as typeof v.emailProvider })}>
-              <option>SendGrid</option>
-              <option>Amazon SES</option>
-            </NativeSelect>
-          </Field>
-          <Field label="SMS provider" htmlFor="m-sms">
-            <NativeSelect id="m-sms" value={v.smsProvider} onChange={() => undefined}>
-              <option>Twilio</option>
-            </NativeSelect>
-          </Field>
-          <Field label="Email sender name" htmlFor="m-sender"><Input id="m-sender" value={v.emailSenderName} onChange={(e) => setV({ ...v, emailSenderName: e.target.value })} /></Field>
-          <Field label="Email from address" htmlFor="m-from"><Input id="m-from" type="email" value={v.emailFrom} onChange={(e) => setV({ ...v, emailFrom: e.target.value })} /></Field>
-          <Field label="SMS number pool" htmlFor="m-pool" hint="Comma-separated sender numbers shared across clinics."><Input id="m-pool" value={pool} onChange={(e) => setPool(e.target.value)} /></Field>
-          <Field label="Default SMS credit limit" htmlFor="m-credits"><Input id="m-credits" type="number" min={0} value={v.smsCreditLimitDefault} onChange={(e) => setV({ ...v, smsCreditLimitDefault: Number(e.target.value) || 0 })} /></Field>
-          <Field label="Quiet hours start" htmlFor="m-qs" hint="No patient SMS from this hour (patient local time).">
-            <NativeSelect id="m-qs" value={v.quietHoursStart} onChange={(e) => setV({ ...v, quietHoursStart: Number(e.target.value) })}>
-              {hours.map((h) => <option key={h} value={h}>{h}:00</option>)}
-            </NativeSelect>
-          </Field>
-          <Field label="Quiet hours end" htmlFor="m-qe" hint="Deferred texts are sent at this hour.">
-            <NativeSelect id="m-qe" value={v.quietHoursEnd} onChange={(e) => setV({ ...v, quietHoursEnd: Number(e.target.value) })}>
-              {hours.map((h) => <option key={h} value={h}>{h}:00</option>)}
-            </NativeSelect>
-          </Field>
-          {canEdit && <Button type="submit" className="justify-self-start" disabled={saveM.isPending}>Save settings</Button>}
-        </fieldset>
-      </form>
-    </Section>
   );
 }

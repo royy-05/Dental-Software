@@ -1,143 +1,150 @@
 "use client";
 
-import { useMemo } from "react";
-import type { FeatureKey } from "@/types";
-import { FEATURE_LABELS } from "@/types";
-import { featureEnabled } from "@/lib/permissions";
+import { useState } from "react";
+import { Flag, Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { qk, useApiMutation } from "@/lib/api/session";
-import { useAdminClinics, useAdminPlans } from "@/lib/api/admin";
+import { useAdminFlags } from "@/lib/api/admin";
+import { RequirePlatformPermission } from "@/components/admin/shell";
 import { PageHeader } from "@/components/shared/page-header";
-import { ListState } from "@/components/shared/states";
+import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
 import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AdminGuard, NativeSelect, Section, useAdminCan } from "@/components/admin-pages/common";
-import { ReadOnlyNotice } from "@/components/admin/shell";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 
-const KEYS = Object.keys(FEATURE_LABELS) as FeatureKey[];
-
-export default function FeaturesPage() {
+export default function AdminFeaturesPage() {
   return (
-    <AdminGuard perm="admin:clinics:view">
-      <Features />
-    </AdminGuard>
+    <RequirePlatformPermission perm="flags:write">
+      <FeaturesContent />
+    </RequirePlatformPermission>
   );
 }
 
-function Features() {
-  const plansQ = useAdminPlans();
-  const clinicsQ = useAdminClinics();
-  const plans = useMemo(() => plansQ.data ?? [], [plansQ.data]);
-  const clinics = useMemo(() => clinicsQ.data ?? [], [clinicsQ.data]);
-  const canEdit = useAdminCan()("admin:features:edit");
-  const live = useMemo(() => clinics.filter((c) => !c.deletedAt), [clinics]);
+function FeaturesContent() {
+  const q = useAdminFlags();
+  const [overrideClinic, setOverrideClinic] = useState<Record<string, string>>({});
 
-  const planM = useApiMutation((v: { planId: string; modules: FeatureKey[]; msg: string }) => api(`/api/admin/plans/${v.planId}`, { method: "PATCH", body: { limits: { modules: v.modules } } }), {
-    invalidate: [qk.admin(), ["catalog"], ["clinic"]],
-    success: (_r, v) => v.msg,
-  });
-  const overrideM = useApiMutation((v: { clinicId: string; key: FeatureKey; value: boolean | null; msg: string }) => api(`/api/admin/clinics/${v.clinicId}`, { method: "PATCH", body: { featureOverrides: { [v.key]: v.value } } }), {
-    invalidate: [qk.admin(), ["clinic"]],
-    success: (_r, v) => v.msg,
-  });
+  const toggleFlag = useApiMutation(
+    (payload: { scope: "platform"; key: string; enabled: boolean } | { scope: "clinic"; clinicId: string; key: string; enabled: boolean | null }) =>
+      api("/api/admin/flags", { method: "PATCH", body: payload }),
+    { invalidate: [qk.admin("flags"), qk.admin("audit")], success: "Feature flag updated" },
+  );
 
-  const setPlanModule = (planId: string, key: FeatureKey, on: boolean) => {
-    const plan = plans.find((p) => p.id === planId);
-    if (!plan) return;
-    const modules = on ? [...new Set([...plan.limits.modules, key])] : plan.limits.modules.filter((m) => m !== key);
-    planM.mutate({ planId, modules, msg: `${FEATURE_LABELS[key]} ${on ? "on" : "off"} for ${plan.name}` });
-  };
+  if (q.isLoading) return <LoadingState label="Loading feature flags..." />;
+  if (q.isError || !q.data) return <ErrorState onRetry={() => q.refetch()} />;
 
-  const setOverride = (clinicId: string, key: FeatureKey, value: "inherit" | "on" | "off") => {
-    const c = clinics.find((x) => x.id === clinicId);
-    overrideM.mutate({ clinicId, key, value: value === "inherit" ? null : value === "on", msg: `${c?.name}: ${FEATURE_LABELS[key]} ${value === "inherit" ? "follows plan" : value}` });
-  };
+  const { flags, clinics } = q.data;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Feature flags"
-        description="Turn modules on or off per plan or per clinic. Clinic overrides win over the plan. Turning Performance off hides it from the clinic panel immediately."
+        description="Control platform-wide defaults and per-clinic overrides with change attribution."
       />
-      <ReadOnlyNotice perm="admin:features:edit" />
-      <Section title="By plan">
-        <ListState items={plans} loading={plansQ.isLoading} emptyTitle="No plans">
-          {(list) => (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Module</TableHead>
-                  {list.map((p) => <TableHead key={p.id} className="text-center">{p.name}</TableHead>)}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {KEYS.map((k) => (
-                  <TableRow key={k}>
-                    <TableCell>{FEATURE_LABELS[k]}</TableCell>
-                    {list.map((p) => (
-                      <TableCell key={p.id} className="text-center">
-                        <Checkbox
-                          aria-label={`${FEATURE_LABELS[k]} in ${p.name}`}
-                          checked={p.limits.modules.includes(k)}
-                          disabled={!canEdit}
-                          onCheckedChange={(c) => setPlanModule(p.id, k, c === true)}
-                        />
-                      </TableCell>
+
+      {flags.length === 0 ? (
+        <EmptyState icon={Flag} title="No feature flags defined" />
+      ) : (
+        <div className="space-y-4">
+          {flags.map((f) => (
+            <Card key={f.key}>
+              <CardHeader className="flex flex-row items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle className="text-base">{f.label}</CardTitle>
+                    <Badge variant="outline" className="font-mono text-[11px]">
+                      {f.key}
+                    </Badge>
+                    <Badge variant={f.stage === "active" ? "success" : "muted"}>
+                      {f.stage === "active" ? "Active capability" : "Later phase"}
+                    </Badge>
+                  </div>
+                  <CardDescription className="mt-1">{f.description}</CardDescription>
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    Last updated by {f.updatedByName}
+                    {f.updatedAt ? ` at ${new Date(f.updatedAt).toLocaleString()}` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Platform default</span>
+                  <Switch
+                    checked={f.enabled}
+                    onCheckedChange={(checked) => toggleFlag.mutate({ scope: "platform", key: f.key, enabled: checked })}
+                    aria-label={`Toggle platform default for ${f.label}`}
+                  />
+                </div>
+              </CardHeader>
+
+              <CardContent className="border-t bg-muted/20 pt-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Per-clinic overrides</p>
+                {f.overrides.length > 0 ? (
+                  <div className="mt-2 space-y-2">
+                    {f.overrides.map((ov) => (
+                      <div key={ov.clinicId} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-white px-3 py-2 text-sm">
+                        <div>
+                          <span className="font-medium">{ov.clinicName}</span>
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            by {ov.updatedByName} ({new Date(ov.updatedAt).toLocaleDateString()})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <Switch
+                            checked={ov.enabled}
+                            onCheckedChange={(checked) => toggleFlag.mutate({ scope: "clinic", clinicId: ov.clinicId, key: f.key, enabled: checked })}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            onClick={() => toggleFlag.mutate({ scope: "clinic", clinicId: ov.clinicId, key: f.key, enabled: null })}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                          </Button>
+                        </div>
+                      </div>
                     ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </ListState>
-      </Section>
-      <Section title="Per-clinic overrides" description="“Plan” inherits the clinic's plan. The badge shows the effective value.">
-        <ListState items={live} loading={clinicsQ.isLoading} emptyTitle="No clinics">
-          {(list) => (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Clinic</TableHead>
-                  {KEYS.map((k) => <TableHead key={k} className="min-w-[130px]">{FEATURE_LABELS[k]}</TableHead>)}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {list.map((c) => (
-                  <TableRow key={c.id}>
-                    <TableCell className="font-medium">
-                      {c.name}
-                      <span className="block text-xs text-muted-foreground">{plans.find((p) => p.id === c.planId)?.name}</span>
-                    </TableCell>
-                    {KEYS.map((k) => {
-                      const ov = c.featureOverrides[k];
-                      const on = featureEnabled(c, plans, k);
-                      return (
-                        <TableCell key={k}>
-                          <div className="flex items-center gap-1.5">
-                            <NativeSelect
-                              aria-label={`${FEATURE_LABELS[k]} for ${c.name}`}
-                              className="h-8 px-2 text-xs"
-                              disabled={!canEdit}
-                              value={ov === undefined ? "inherit" : ov ? "on" : "off"}
-                              onChange={(e) => setOverride(c.id, k, e.target.value as "inherit" | "on" | "off")}
-                            >
-                              <option value="inherit">Plan</option>
-                              <option value="on">On</option>
-                              <option value="off">Off</option>
-                            </NativeSelect>
-                            <Badge variant={on ? "success" : "muted"}>{on ? "On" : "Off"}</Badge>
-                          </div>
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </ListState>
-      </Section>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">All clinics inherit the platform default.</p>
+                )}
+
+                {clinics.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Select clinic override for ${f.label}`}
+                      value={overrideClinic[f.key] ?? ""}
+                      onChange={(e) => setOverrideClinic((s) => ({ ...s, [f.key]: e.target.value }))}
+                      className="h-8 rounded-md border bg-white px-2.5 text-xs"
+                    >
+                      <option value="">Add clinic override...</option>
+                      {clinics.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!overrideClinic[f.key]}
+                      onClick={() => {
+                        const cid = overrideClinic[f.key];
+                        if (cid) {
+                          toggleFlag.mutate({ scope: "clinic", clinicId: cid, key: f.key, enabled: !f.enabled });
+                          setOverrideClinic((s) => ({ ...s, [f.key]: "" }));
+                        }
+                      }}
+                    >
+                      <Plus className="mr-1 h-3.5 w-3.5" aria-hidden /> Override
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
