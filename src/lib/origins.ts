@@ -25,3 +25,8 @@ export function bookFrameAncestors(raw: string | undefined): string {
   const allowed = parseAllowedOrigins(raw);
   return allowed.length ? `'self' ${allowed.join(" ")}` : "'self'";
 }
+
+/** Extract normalized lowercased hosts (host[:port]) from allowed origins. */
+export function parseAllowedOriginHosts(raw: string | undefined): string[] {
+  return parseAllowedOrigins(raw).map((o) => new URL(o).host.toLowerCase());
+}

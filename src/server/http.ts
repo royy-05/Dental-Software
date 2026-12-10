@@ -12,6 +12,7 @@ import { withPlatform } from "./db";
 import { log } from "./log";
 import type { Actor } from "./audit";
 import { featureEnabledForClinic } from "./features";
+import { parseAllowedOriginHosts } from "@/lib/origins";
 
 /**
  * Every API route is built with `handler()`, which always runs, in order:
@@ -33,6 +34,8 @@ export interface RouteSpec<P extends ZodType, Q extends ZodType, B extends ZodTy
   params?: P;
   query?: Q;
   body?: B;
+  /** Origin validation mode for mutating methods (defaults to same-origin; "embed" allows EMBED_ALLOWED_ORIGINS; "exempt" skips). */
+  originPolicy?: "default" | "embed" | "exempt";
   /** One line for docs/api.md */
   summary: string;
 }
@@ -58,6 +61,67 @@ type RouteFn = ((req: NextRequest, ctx: { params: Promise<Record<string, string 
 
 const clinicParams = z.object({ clinicId: z.string().min(1).max(64) });
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function headerHost(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function verifyRequestOrigin(req: NextRequest, access: Access, policy?: "default" | "embed" | "exempt") {
+  if (!MUTATING_METHODS.has(req.method.toUpperCase())) return;
+  if (policy === "exempt") return;
+  const pathname = req.nextUrl.pathname;
+  // Auth.js manages its own CSRF checks on /api/auth/* built-in endpoints.
+  if (
+    pathname.startsWith("/api/auth/callback") ||
+    pathname.startsWith("/api/auth/signin") ||
+    pathname.startsWith("/api/auth/signout") ||
+    pathname.startsWith("/api/auth/csrf") ||
+    pathname.startsWith("/api/auth/session") ||
+    pathname.startsWith("/api/auth/providers")
+  ) {
+    return;
+  }
+
+  const embedMode = policy === "embed" || (!policy && access.kind === "public" && pathname.startsWith("/api/public/"));
+  const allowedHosts = new Set<string>();
+
+  const reqHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase() || req.headers.get("host")?.toLowerCase() || req.nextUrl.host.toLowerCase();
+  if (reqHost) allowedHosts.add(reqHost);
+
+  const baseHost = headerHost(process.env.APP_BASE_URL ?? "http://localhost:3000");
+  if (baseHost) allowedHosts.add(baseHost);
+
+  if (embedMode) {
+    for (const h of parseAllowedOriginHosts(process.env.EMBED_ALLOWED_ORIGINS)) {
+      allowedHosts.add(h);
+    }
+  }
+
+  const origin = req.headers.get("origin");
+  if (origin !== null) {
+    const h = headerHost(origin);
+    if (!h || !allowedHosts.has(h)) throw forbidden("Cross-origin request blocked.");
+    return;
+  }
+
+  const referer = req.headers.get("referer");
+  if (referer !== null) {
+    const h = headerHost(referer);
+    if (!h || !allowedHosts.has(h)) throw forbidden("Cross-origin request blocked.");
+    return;
+  }
+
+  if (req.headers.get("sec-fetch-site") === "cross-site" && !embedMode) {
+    throw forbidden("Cross-origin request blocked.");
+  }
+}
+
 export function handler<P extends ZodType = ZodType<Record<string, string>>, Q extends ZodType = ZodType<Record<string, string>>, B extends ZodType = ZodType<unknown>>(
   spec: RouteSpec<P, Q, B>,
   fn: (c: HandlerCtx<z.infer<P>, z.infer<Q>, z.infer<B>>) => Promise<unknown>,
@@ -67,6 +131,9 @@ export function handler<P extends ZodType = ZodType<Record<string, string>>, Q e
     try {
       const rawParams = (await routeCtx.params) ?? {};
       const access = spec.access;
+
+      // 0. origin check for browser state-changing requests
+      verifyRequestOrigin(req, access, spec.originPolicy);
 
       // 1. authenticate
       let authCtx: AuthContext | null = null;
