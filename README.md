@@ -61,7 +61,7 @@ When `SMTP_HOST` is left empty in `.env`, Kivi Health automatically switches to 
 To drop all tables/data, re-run Prisma migrations, recreate the pg-boss schema and run the clean idempotent seed:
 
 ```powershell
-$env:CONFIRM_DB_RESET="yes"
+$env:CONFIRM_DB_RESET="YES"
 npm run db:reset
 ```
 

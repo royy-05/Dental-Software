@@ -21,7 +21,7 @@ function runReset() {
   console.log("Database reset and setup completed.");
 }
 
-const confirmedFlag = process.argv.includes("--yes") || process.env.CONFIRM_DB_RESET === "YES";
+const confirmedFlag = process.argv.includes("--yes") || (process.env.CONFIRM_DB_RESET || "").toUpperCase() === "YES";
 if (confirmedFlag) {
   runReset();
   process.exit(0);
