@@ -1,6 +1,7 @@
 import type { Job } from "pg-boss";
 import { newBoss, QUEUES } from "./queue";
 import { deliverMessage, hourlyTick } from "./deliver";
+import { env } from "../env";
 import { log } from "../log";
 import { prisma } from "../db";
 
@@ -9,7 +10,8 @@ import { prisma } from "../db";
  * (daily summaries, expired holds, delivery-log sweep). Several workers can run at once.
  */
 async function main() {
-  const boss = newBoss({ connectionString: process.env.DATABASE_URL!, migrate: false, supervise: false });
+  const config = env();
+  const boss = newBoss({ connectionString: config.DATABASE_URL, migrate: false, supervise: false });
   boss.on("error", (e: Error) => log.error("pg-boss error", { error: e.message }));
   await boss.start();
   await boss.work<{ messageId: string }>(QUEUES.sendMessage, { batchSize: 5, pollingIntervalSeconds: 2 }, async (jobs: Job<{ messageId: string }>[]) => {

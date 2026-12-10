@@ -7,7 +7,7 @@ import { DEMO_TOTP_SECRET } from "@/server/seed";
 
 /** Demo helper for reviewers. Only exists when DEMO_MODE=true; never enable it in production. */
 export const GET = handler({ summary: "DEMO_MODE only: seeded demo accounts and the current demo 2FA code", access: { kind: "public", rateLimit: "publicReadPerIp" } }, async () => {
-  if (!isDemoMode()) throw notFound();
+  if (process.env.NODE_ENV === "production" || !isDemoMode()) throw notFound();
   const users = await prisma.user.findMany({
     where: { active: true, email: { endsWith: ".example.com" } },
     select: { email: true, name: true, platformRole: true, twoFactor: true },

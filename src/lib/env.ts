@@ -122,6 +122,7 @@ export function env(): Env {
 }
 
 export const isDemoMode = (): boolean => {
+  if (process.env.NODE_ENV === "production") return false;
   const e = env();
   return e.NODE_ENV !== "production" && e.DEMO_MODE === "true";
 };
