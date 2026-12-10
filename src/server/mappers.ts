@@ -90,6 +90,7 @@ export function toUser(u: UserWithMemberships): User {
     forceTwoFactor: u.forceTwoFactor,
     active: u.active,
     invitedAt: iso(u.invitedAt),
+    lockedUntil: iso(u.lockedUntil),
   };
 }
 
@@ -122,6 +123,8 @@ export function toClinic(c: ClinicRow): Clinic {
     planId: c.planId,
     groupId: opt(c.groupId),
     ownerUserId: c.ownerUserId ?? "",
+    country: c.country || undefined,
+    currency: c.currency || "USD",
     timeZone: c.timeZone,
     phone: c.phone,
     email: c.email,
@@ -181,11 +184,27 @@ export function clinicData(c: Clinic) {
 }
 
 export function toGroup(g: Db.ClinicGroup & { clinics: { id: string }[] }): ClinicGroup {
-  return { id: g.id, name: g.name, ownerUserId: g.ownerUserId ?? "", clinicIds: g.clinics.map((c) => c.id) };
+  return {
+    id: g.id,
+    name: g.name,
+    ownerUserId: g.ownerUserId ?? "",
+    contactEmail: g.contactEmail || undefined,
+    contactPhone: g.contactPhone || undefined,
+    clinicIds: g.clinics.map((c) => c.id),
+  };
 }
 
 export function toPlan(p: Db.Plan): Plan {
-  return { id: p.id, name: p.name, priceMonthly: p.priceMonthly, limits: p.limits as unknown as Plan["limits"] };
+  return {
+    id: p.id,
+    name: p.name,
+    priceMonthly: p.priceMonthly,
+    currency: p.currency,
+    billingPeriod: p.billingPeriod,
+    description: p.description,
+    active: p.active,
+    limits: p.limits as unknown as Plan["limits"],
+  };
 }
 
 // ---------- staff configuration ----------
@@ -405,7 +424,19 @@ export function toTicket(t: Db.Ticket & { messages: Db.TicketMessage[] }): Ticke
 }
 
 export function toInvoice(i: Db.Invoice): Invoice {
-  return { id: i.id, clinicId: i.clinicId, number: i.number, amount: i.amount, issuedAt: i.issuedAt.toISOString(), dueAt: i.dueAt.toISOString(), status: i.status as Invoice["status"], dunningEmailsSent: i.dunningEmailsSent };
+  return {
+    id: i.id,
+    clinicId: i.clinicId,
+    number: i.number,
+    amount: i.amount,
+    currency: i.currency,
+    issuedAt: i.issuedAt.toISOString(),
+    dueAt: i.dueAt.toISOString(),
+    paidAt: iso(i.paidAt),
+    status: i.status as Invoice["status"],
+    notes: i.notes || undefined,
+    dunningEmailsSent: i.dunningEmailsSent,
+  };
 }
 
 export function toCoupon(c: Db.Coupon): Coupon {
@@ -432,6 +463,9 @@ export function toAudit(a: Db.AuditLog): AuditEntry {
     target: a.target,
     clinicId: opt(a.clinicId),
     ip: a.ip,
+    userAgent: a.userAgent || undefined,
     details: opt(a.details),
+    before: opt(a.before),
+    after: opt(a.after),
   };
 }

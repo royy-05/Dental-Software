@@ -8,8 +8,8 @@ export const POST = handler(
     access: { kind: "public", rateLimit: "passwordResetPerIp" },
     body: z.object({ token: z.string().min(20).max(200), password: z.string().min(1).max(256) }),
   },
-  async ({ body, ip }) => {
-    await resetPassword({ ...body, ip });
+  async ({ body, ip, req }) => {
+    await resetPassword({ ...body, ip, userAgent: req.headers.get("user-agent") ?? "" });
     return { ok: true };
   },
 );

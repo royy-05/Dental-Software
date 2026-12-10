@@ -1,6 +1,6 @@
 import { hash, verify } from "@node-rs/argon2";
 
-/** Argon2id with OWASP-recommended parameters (19 MiB, 2 iterations, 1 lane). */
+/** Argon2id with OWASP parameters (19 MiB, 2 iterations, 1 lane). */
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 } as const;
 
 export function hashPassword(password: string): Promise<string> {
@@ -16,7 +16,6 @@ export async function verifyPassword(hashed: string | null | undefined, password
   }
 }
 
-/** Used to keep response time similar when the user does not exist (no account enumeration by timing). */
 let dummyHash: Promise<string> | null = null;
 export async function burnPasswordCheck(password: string): Promise<void> {
   dummyHash ??= hash("not-a-real-password-0000", ARGON);
@@ -25,21 +24,46 @@ export async function burnPasswordCheck(password: string): Promise<void> {
 
 const COMMON = new Set(
   [
-    "password", "password1", "password123", "123456789012", "qwertyuiopas", "iloveyou1234", "letmein12345",
-    "welcome12345", "admin1234567", "changeme1234", "passw0rd1234", "p@ssw0rd1234", "qwerty123456", "abc123456789",
+    "password",
+    "password1",
+    "password123",
+    "password1234",
+    "123456789012",
+    "qwertyuiopas",
+    "qwerty123456",
+    "iloveyou1234",
+    "letmein12345",
+    "welcome12345",
+    "admin1234567",
+    "administrator",
+    "changeme1234",
+    "changeme123!",
+    "passw0rd1234",
+    "p@ssw0rd1234",
+    "abc123456789",
+    "trustno12345",
+    "111111111111",
+    "000000000000",
+    "superadmin12",
+    "kivihealth12",
   ].map((s) => s.toLowerCase()),
 );
 
-export const PASSWORD_RULES = "At least 12 characters, with 3 of: lower-case, upper-case, number, symbol. Not a common password and not containing your email name.";
+export const PASSWORD_RULES =
+  "At least 12 characters, with 3 of: lower-case, upper-case, number, symbol. Cannot be a common password or contain your email.";
 
-/** Password policy (section 8: strong password rules). Returns an error message or null. */
 export function checkPasswordStrength(password: string, email?: string): string | null {
   if (password.length < 12) return "Password must be at least 12 characters.";
   if (password.length > 128) return "Password must be at most 128 characters.";
   const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(password)).length;
   if (classes < 3) return "Use at least 3 of: lower-case, upper-case, number, symbol.";
-  if (COMMON.has(password.toLowerCase())) return "That password is too common.";
-  const local = email?.split("@")[0]?.toLowerCase();
-  if (local && local.length >= 3 && password.toLowerCase().includes(local)) return "Password must not contain your email name.";
+  const lower = password.toLowerCase();
+  if (COMMON.has(lower)) return "That password is too common.";
+  if (email) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (lower.includes(cleanEmail)) return "Password must not contain your email address.";
+    const local = cleanEmail.split("@")[0];
+    if (local && local.length >= 3 && lower.includes(local)) return "Password must not contain your email name.";
+  }
   return null;
 }

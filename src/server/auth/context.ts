@@ -1,29 +1,36 @@
-import type { Role } from "@/types";
-import { can, impersonationRole, type Permission } from "@/lib/permissions";
+import type { PlatformRole, Role } from "@/types";
+import { can, impersonationRole, isPlatformRole, type Permission } from "@/lib/permissions";
 import { prisma, withPlatform } from "../db";
-import type { Actor } from "../audit";
-
+import { audit, type Actor } from "../audit";
 import { IDLE_TIMEOUT_MS, SESSION_MAX_AGE_SEC } from "./session-constants";
 
-/** Idle timeout (section 8): a session unused for 30 minutes is revoked. */
 export { IDLE_TIMEOUT_MS, SESSION_MAX_AGE_SEC };
+
+const IMPERSONATION_TIMEOUT_MS = 30 * 60 * 1000;
 
 export interface AuthContext {
   sessionId: string;
   userId: string;
   name: string;
   email: string;
-  platformRole: "super_admin" | "support_agent" | null;
+  platformRole: PlatformRole | null;
   memberships: { clinicId: string; role: Role }[];
-  impersonation: { clinicId: string; reason: string; startedAt: string } | null;
+  impersonation: { clinicId: string; clinicName: string; reason: string; startedAt: string } | null;
   twoFactor: boolean;
-  /** Platform users with forceTwoFactor must enrol before using anything else. */
   needsTwoFactorSetup: boolean;
+  lastReauthAt: number;
   ip: string;
+  userAgent: string;
 }
 
 export function actorOf(ctx: AuthContext): Actor {
-  return { id: ctx.userId, name: ctx.name, role: ctx.platformRole ?? primaryClinicRole(ctx), ip: ctx.ip };
+  return {
+    id: ctx.userId,
+    name: ctx.name,
+    role: ctx.platformRole ?? primaryClinicRole(ctx),
+    ip: ctx.ip,
+    userAgent: ctx.userAgent,
+  };
 }
 
 function primaryClinicRole(ctx: AuthContext): Role {
@@ -31,19 +38,12 @@ function primaryClinicRole(ctx: AuthContext): Role {
   return [...ctx.memberships].sort((a, b) => (rank[b.role] ?? 0) - (rank[a.role] ?? 0))[0]?.role ?? "front_desk";
 }
 
-/**
- * The role the user acts as inside one clinic, or null when they have no access.
- * - Impersonating: only the impersonated clinic, as Clinic Owner (super admin) or Clinic Manager (support agent).
- * - Super Admin: every clinic, full access.
- * - Support Agent: no direct clinic access (must impersonate, which is audited).
- * - Clinic users: their membership role.
- */
 export function clinicRole(ctx: AuthContext, clinicId: string): Role | null {
   if (ctx.impersonation) {
     return ctx.impersonation.clinicId === clinicId && ctx.platformRole ? impersonationRole(ctx.platformRole) : null;
   }
   if (ctx.platformRole === "super_admin") return "super_admin";
-  if (ctx.platformRole === "support_agent") return null;
+  if (ctx.platformRole === "support_agent" || ctx.platformRole === "billing_admin") return null;
   return ctx.memberships.find((m) => m.clinicId === clinicId)?.role ?? null;
 }
 
@@ -51,23 +51,58 @@ export function platformCan(ctx: AuthContext, perm: Permission): boolean {
   return !!ctx.platformRole && can(ctx.platformRole, perm);
 }
 
-/**
- * Load and validate the server-side session behind an Auth.js JWT: not revoked, not past its absolute expiry,
- * used within the idle timeout, user still active. Touches last_seen_at unless the request is a background poll.
- */
-export async function loadSession(sessionId: string, opts: { ip: string; touch: boolean }): Promise<AuthContext | null> {
+export async function loadSession(sessionId: string, opts: { ip: string; userAgent?: string; touch: boolean }): Promise<AuthContext | null> {
   const s = await prisma.authSession.findUnique({ where: { id: sessionId }, include: { user: true } });
   if (!s || s.revokedAt) return null;
+
+  const platformSetting = await withPlatform((tx) => tx.platformSetting.findUnique({ where: { id: "platform" } })).catch(() => null);
+  const idleMin = Number((platformSetting?.value as { sessionIdleMinutes?: number } | null)?.sessionIdleMinutes ?? 30);
+  const idleMs = Math.max(5, Math.min(120, idleMin)) * 60_000;
+
   const now = Date.now();
-  if (s.expiresAt.getTime() <= now || now - s.lastSeenAt.getTime() > IDLE_TIMEOUT_MS || !s.user.active) {
+  if (s.expiresAt.getTime() <= now || now - s.lastSeenAt.getTime() > idleMs || !s.user.active) {
     await prisma.authSession.update({ where: { id: s.id }, data: { revokedAt: new Date() } });
     return null;
   }
   if (opts.touch && now - s.lastSeenAt.getTime() > 30_000) {
     await prisma.authSession.update({ where: { id: s.id }, data: { lastSeenAt: new Date() } });
   }
-  const memberships = await withPlatform((tx) => tx.membership.findMany({ where: { userId: s.userId, clinic: { deletedAt: null } }, select: { clinicId: true, role: true } }));
-  const platformRole = (s.user.platformRole as AuthContext["platformRole"]) ?? null;
+
+  let platformRole: PlatformRole | null = isPlatformRole(s.user.platformRole) ? s.user.platformRole : null;
+  let impersonation: AuthContext["impersonation"] = null;
+
+  if (s.impersonationClinic && platformRole) {
+    const started = s.impersonationAt ?? s.createdAt;
+    if (now - started.getTime() > IMPERSONATION_TIMEOUT_MS) {
+      await prisma.authSession.update({
+        where: { id: s.id },
+        data: { impersonationClinic: null, impersonationReason: null, impersonationAt: null },
+      });
+      await withPlatform((tx) =>
+        audit(
+          tx,
+          { id: s.user.id, name: s.user.name, role: platformRole as Role, ip: opts.ip, userAgent: opts.userAgent },
+          { action: "Impersonation timed out after 30 minutes", category: "impersonation", target: s.impersonationClinic ?? "", clinicId: s.impersonationClinic },
+        ),
+      ).catch(() => undefined);
+    } else {
+      const c = await withPlatform((tx) => tx.clinic.findUnique({ where: { id: s.impersonationClinic! }, select: { name: true } })).catch(() => null);
+      impersonation = {
+        clinicId: s.impersonationClinic,
+        clinicName: c?.name ?? s.impersonationClinic,
+        reason: s.impersonationReason ?? "",
+        startedAt: started.toISOString(),
+      };
+    }
+  }
+
+  const memberships = await withPlatform((tx) =>
+    tx.membership.findMany({ where: { userId: s.userId, clinic: { deletedAt: null } }, select: { clinicId: true, role: true } }),
+  );
+
+  // If the user's platformRole is missing, ensure it stays null cleanly
+  if (!isPlatformRole(s.user.platformRole)) platformRole = null;
+
   return {
     sessionId: s.id,
     userId: s.userId,
@@ -75,12 +110,11 @@ export async function loadSession(sessionId: string, opts: { ip: string; touch: 
     email: s.user.email,
     platformRole,
     memberships: memberships.map((m) => ({ clinicId: m.clinicId, role: m.role as Role })),
-    impersonation:
-      s.impersonationClinic && platformRole
-        ? { clinicId: s.impersonationClinic, reason: s.impersonationReason ?? "", startedAt: (s.impersonationAt ?? s.createdAt).toISOString() }
-        : null,
+    impersonation,
     twoFactor: s.user.twoFactor,
-    needsTwoFactorSetup: s.user.forceTwoFactor && !s.user.twoFactor,
+    needsTwoFactorSetup: !!platformRole && !s.user.twoFactor,
+    lastReauthAt: (s.lastReauthAt ?? s.createdAt).getTime(),
     ip: opts.ip,
+    userAgent: opts.userAgent ?? s.userAgent ?? "",
   };
 }

@@ -7,11 +7,13 @@
  * clinic's `timeZone`. Audit/log timestamps (`at`, `createdAt`) are real UTC ISO strings.
  */
 
-// ---------- Roles & permissions (section 2) ----------
-export type Role = "super_admin" | "support_agent" | "clinic_owner" | "clinic_manager" | "front_desk";
+// ---------- Roles & permissions ----------
+export type PlatformRole = "super_admin" | "support_agent" | "billing_admin";
+export type Role = PlatformRole | "clinic_owner" | "clinic_manager" | "front_desk";
 export const ROLE_LABELS: Record<Role, string> = {
   super_admin: "Super Admin",
   support_agent: "Support Agent",
+  billing_admin: "Billing Admin",
   clinic_owner: "Clinic Owner",
   clinic_manager: "Clinic Manager",
   front_desk: "Front Desk",
@@ -29,6 +31,7 @@ export interface User {
   forceTwoFactor?: boolean;
   active: boolean;
   invitedAt?: string;
+  lockedUntil?: string;
 }
 
 // ---------- Clinic ----------
@@ -143,6 +146,8 @@ export interface Clinic {
   planId: string;
   groupId?: string;
   ownerUserId: string;
+  country?: string;
+  currency?: string;
   timeZone: string;
   phone: string;
   email: string;
@@ -172,6 +177,8 @@ export interface ClinicGroup {
   id: string;
   name: string;
   ownerUserId: string;
+  contactEmail?: string;
+  contactPhone?: string;
   clinicIds: string[];
 }
 
@@ -635,16 +642,23 @@ export interface Plan {
   id: string;
   name: string;
   priceMonthly: number;
-  limits: { locations: number; providers: number; smsCredits: number; modules: FeatureKey[] };
+  currency?: string;
+  billingPeriod?: string;
+  description?: string;
+  active?: boolean;
+  limits: { locations: number; providers: number; users?: number; bookingsPerMonth?: number; smsCredits?: number; modules: FeatureKey[] };
 }
 export interface Invoice {
   id: string;
   clinicId: string;
   number: string;
   amount: number;
+  currency?: string;
   issuedAt: string;
   dueAt: string;
+  paidAt?: string;
   status: "paid" | "open" | "overdue" | "void";
+  notes?: string;
   dunningEmailsSent: number;
 }
 export interface Coupon {
@@ -672,11 +686,14 @@ export interface AuditEntry {
   actorName: string;
   actorRole: Role | "patient" | "system";
   action: string;
-  category: "login" | "phi_access" | "export" | "settings" | "template" | "impersonation" | "clinic" | "user" | "billing" | "booking";
+  category: "login" | "phi_access" | "export" | "settings" | "template" | "impersonation" | "clinic" | "user" | "billing" | "booking" | "support" | "library" | "security";
   target: string;
   clinicId?: string;
   ip: string;
+  userAgent?: string;
   details?: string;
+  before?: unknown;
+  after?: unknown;
 }
 
 export interface AppNotification {

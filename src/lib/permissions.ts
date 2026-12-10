@@ -1,14 +1,29 @@
-import type { Clinic, FeatureKey, Plan, Role } from "@/types";
+import type { Clinic, FeatureKey, Plan, PlatformRole, Role } from "@/types";
 
-/**
- * Permission matrix (section 2). Each permission is a "module:action" string.
- * `can(role, perm)` is the single source of truth used by nav, routes and buttons.
- */
-export type Permission =
-  // clinic panel
+export type PlatformPermission =
+  | "clinics:read"
+  | "clinics:write"
+  | "clinics:delete"
+  | "groups:write"
+  | "billing:read"
+  | "billing:write"
+  | "flags:write"
+  | "users:read"
+  | "users:write"
+  | "libraries:write"
+  | "messaging:write"
+  | "support:read"
+  | "support:write"
+  | "analytics:read"
+  | "impersonate:use"
+  | "audit:read"
+  | "system:read"
+  | "system:write";
+
+export type ClinicPermission =
   | "clinic:home"
   | "appointments:view"
-  | "appointments:manage" // confirm, reschedule, cancel, decline, complete, no-show, resend, manual booking
+  | "appointments:manage"
   | "appointments:export"
   | "patients:view"
   | "reasons:manage"
@@ -16,35 +31,39 @@ export type Permission =
   | "schedule:manage"
   | "insurances:manage"
   | "templates:manage"
-  | "reports:view" // form analytics + performance
+  | "reports:view"
   | "settings:manage"
   | "users:manage"
   | "users:remove_owner"
   | "billing:view"
-  | "support:raise"
-  // super admin panel
-  | "admin:access"
-  | "admin:clinics:view"
-  | "admin:clinics:edit"
-  | "admin:clinics:delete"
-  | "admin:impersonate"
-  | "admin:groups:edit"
-  | "admin:billing"
-  | "admin:plans:edit"
-  | "admin:features:edit"
-  | "admin:users:view"
-  | "admin:users:edit"
-  | "admin:libraries:edit"
-  | "admin:messaging:view"
-  | "admin:messaging:edit"
-  | "admin:integrations:edit"
-  | "admin:support"
-  | "admin:analytics"
-  | "admin:audit"
-  | "admin:system:edit"
-  | "admin:seed";
+  | "support:raise";
 
-const CLINIC_ALL: Permission[] = [
+export type Permission = PlatformPermission | ClinicPermission;
+
+export const PLATFORM_PERMISSION_META: { perm: PlatformPermission; group: string; description: string }[] = [
+  { perm: "clinics:read", group: "Clinics", description: "View registered clinics, clinic details and onboarding status" },
+  { perm: "clinics:write", group: "Clinics", description: "Register, edit, suspend, reactivate, clone and import clinics" },
+  { perm: "clinics:delete", group: "Clinics", description: "Soft delete and restore clinics (requires re-authentication)" },
+  { perm: "groups:write", group: "Groups", description: "Create and edit multi-location clinic groups" },
+  { perm: "billing:read", group: "Plans & Billing", description: "View plans, clinic subscriptions and manual billing records" },
+  { perm: "billing:write", group: "Plans & Billing", description: "Create/edit plans and record or update invoices (requires re-authentication)" },
+  { perm: "flags:write", group: "Feature flags", description: "Toggle platform defaults and clinic feature flag overrides" },
+  { perm: "users:read", group: "Platform users", description: "View platform users, active sessions, locks and 2FA status" },
+  { perm: "users:write", group: "Platform users", description: "Invite, change roles, unlock, deactivate and reset 2FA" },
+  { perm: "libraries:write", group: "Libraries", description: "Manage global libraries of visit reasons, insurances and templates" },
+  { perm: "messaging:write", group: "Messaging", description: "Edit global email templates and retry failed emails" },
+  { perm: "support:read", group: "Support desk", description: "View clinic support tickets and thread history" },
+  { perm: "support:write", group: "Support desk", description: "Create tickets, assign agents, post internal notes and email replies" },
+  { perm: "analytics:read", group: "Analytics", description: "View platform analytics and export CSV reports" },
+  { perm: "impersonate:use", group: "Impersonation", description: "Start and end audited clinic impersonation sessions" },
+  { perm: "audit:read", group: "Audit log", description: "Search, inspect diffs and export the append-only audit trail" },
+  { perm: "system:read", group: "System", description: "View SMTP, job worker health, retention status and platform settings" },
+  { perm: "system:write", group: "System", description: "Modify platform settings and send SMTP test emails (requires re-authentication)" },
+];
+
+export const PLATFORM_ALL: PlatformPermission[] = PLATFORM_PERMISSION_META.map((m) => m.perm);
+
+const CLINIC_ALL: ClinicPermission[] = [
   "clinic:home",
   "appointments:view",
   "appointments:manage",
@@ -63,65 +82,39 @@ const CLINIC_ALL: Permission[] = [
   "support:raise",
 ];
 
-const ADMIN_ALL: Permission[] = [
-  "admin:access",
-  "admin:clinics:view",
-  "admin:clinics:edit",
-  "admin:clinics:delete",
-  "admin:impersonate",
-  "admin:groups:edit",
-  "admin:billing",
-  "admin:plans:edit",
-  "admin:features:edit",
-  "admin:users:view",
-  "admin:users:edit",
-  "admin:libraries:edit",
-  "admin:messaging:view",
-  "admin:messaging:edit",
-  "admin:integrations:edit",
-  "admin:support",
-  "admin:analytics",
-  "admin:audit",
-  "admin:system:edit",
-  "admin:seed",
-];
-
 export const PERMISSIONS: Record<Role, Permission[]> = {
-  super_admin: [...ADMIN_ALL, ...CLINIC_ALL],
-  // View clinics, tickets, logs; impersonate with reason. No billing, no plan/feature changes, no deletes.
+  super_admin: [...PLATFORM_ALL, ...CLINIC_ALL],
   support_agent: [
-    "admin:access",
-    "admin:clinics:view",
-    "admin:impersonate",
-    "admin:users:view",
-    "admin:messaging:view",
-    "admin:support",
-    "admin:analytics",
-    "admin:audit",
-    "admin:seed",
+    "clinics:read",
+    "users:read",
+    "support:read",
+    "support:write",
+    "analytics:read",
+    "impersonate:use",
+    "audit:read",
+    "system:read",
   ],
+  billing_admin: ["clinics:read", "billing:read", "billing:write", "analytics:read"],
   clinic_owner: CLINIC_ALL,
-  // No billing, cannot remove the owner.
   clinic_manager: CLINIC_ALL.filter((p) => p !== "billing:view" && p !== "users:remove_owner"),
-  // Appointments (view, confirm, reschedule, cancel), patient details. No settings, templates or reports.
   front_desk: ["clinic:home", "appointments:view", "appointments:manage", "patients:view", "support:raise"],
 };
+
+export const PLATFORM_ROLES: PlatformRole[] = ["super_admin", "support_agent", "billing_admin"];
 
 export function can(role: Role | undefined | null, perm: Permission): boolean {
   if (!role) return false;
   return PERMISSIONS[role].includes(perm);
 }
 
-export function isPlatformRole(role: Role): boolean {
-  return role === "super_admin" || role === "support_agent";
+export function isPlatformRole(role: string | undefined | null): role is PlatformRole {
+  return role === "super_admin" || role === "support_agent" || role === "billing_admin";
 }
 
-/** Role a platform user acts as while impersonating a clinic. Support agents get no billing. */
-export function impersonationRole(role: Role): Role {
+export function impersonationRole(role: PlatformRole): Role {
   return role === "super_admin" ? "clinic_owner" : "clinic_manager";
 }
 
-/** Feature flag resolution (6.5): per-clinic override wins, else the plan's module list. */
 export function featureEnabled(clinic: Clinic | undefined, plans: Plan[], key: FeatureKey): boolean {
   if (!clinic) return false;
   const override = clinic.featureOverrides[key];

@@ -15,8 +15,8 @@ export const POST = handler(
     params,
     body: z.object({ password: z.string().min(1).max(256), name: z.string().max(120).optional() }),
   },
-  async ({ params, body, ip }) => {
-    await acceptInvite({ token: params.token, password: body.password, name: body.name, ip });
-    return { ok: true };
+  async ({ params, body, ip, req }) => {
+    const res = await acceptInvite({ token: params.token, password: body.password, name: body.name, ip, userAgent: req.headers.get("user-agent") ?? "" });
+    return { ok: true, ...res };
   },
 );
