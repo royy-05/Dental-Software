@@ -8,7 +8,7 @@ import { zFlowConfig, zId, zName, zText } from "@/lib/schemas";
 
 const body = z.object({ name: zName(), description: zText(500), published: z.boolean(), flow: zFlowConfig, defaultReasons: z.array(z.object({ name: zName(), description: zText(300), duration: z.number().int().min(5).max(480), patientType: z.enum(["new", "existing", "both"]), color: zText(20), estimatedValue: z.number().int().min(0) })).max(50) }).partial();
 
-export const PATCH = handler({ summary: "Edit or publish a starter template", access: { kind: "platform", permission: "admin:libraries:edit" }, params: z.object({ id: zId }), body }, async ({ params, body, actor }) =>
+export const PATCH = handler({ summary: "Edit or publish a starter template", access: { kind: "platform", permission: "libraries:write" }, params: z.object({ id: zId }), body }, async ({ params, body, actor }) =>
   withPlatform(async (tx) => {
     const t = await tx.starterTemplate.findUnique({ where: { id: params.id } });
     if (!t) throw notFound("Starter template");

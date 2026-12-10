@@ -6,7 +6,7 @@ import { notFound } from "@/server/errors";
 import { toLegalTemplate } from "@/server/mappers";
 import { zId, zName, zText } from "@/lib/schemas";
 
-export const PATCH = handler({ summary: "Edit a legal template (bumps its version)", access: { kind: "platform", permission: "admin:libraries:edit" }, params: z.object({ id: zId }), body: z.object({ title: zName().optional(), body: zText(50_000).optional(), version: zText(40).optional() }) }, async ({ params, body, actor }) =>
+export const PATCH = handler({ summary: "Edit a legal template (bumps its version)", access: { kind: "platform", permission: "libraries:write" }, params: z.object({ id: zId }), body: z.object({ title: zName().optional(), body: zText(50_000).optional(), version: zText(40).optional() }) }, async ({ params, body, actor }) =>
   withPlatform(async (tx) => {
     const l = await tx.legalTemplate.findUnique({ where: { id: params.id } });
     if (!l) throw notFound("Legal template");

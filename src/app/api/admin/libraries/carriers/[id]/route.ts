@@ -5,27 +5,49 @@ import { audit } from "@/server/audit";
 import { notFound } from "@/server/errors";
 import { zId, zName } from "@/lib/schemas";
 
-const params = z.object({ id: zId });
+const paramsSchema = z.object({ id: zId });
 
-/** Renaming cascades to clinics that picked the carrier from the master list. */
-export const PATCH = handler({ summary: "Rename a master carrier (clinic copies follow)", access: { kind: "platform", permission: "admin:libraries:edit" }, params, body: z.object({ name: zName(120) }) }, async ({ params, body, actor }) =>
-  withPlatform(async (tx) => {
-    const c = await tx.insuranceCarrier.findUnique({ where: { id: params.id } });
-    if (!c) throw notFound("Carrier");
-    const row = await tx.insuranceCarrier.update({ where: { id: c.id }, data: { name: body.name } });
-    await tx.clinicInsurance.updateMany({ where: { carrierId: c.id }, data: { name: body.name } });
-    await audit(tx, actor, { action: "Renamed insurance carrier", category: "settings", target: c.name });
-    return row;
-  }),
+export const PATCH = handler(
+  {
+    summary: "Edit, categorize or archive a master insurance carrier",
+    access: { kind: "platform", permission: "libraries:write" },
+    params: paramsSchema,
+    body: z
+      .object({
+        name: zName(120),
+        category: z.string().trim().min(1).max(60),
+        archived: z.boolean(),
+      })
+      .partial(),
+  },
+  async ({ params, body, actor }) =>
+    withPlatform(async (tx) => {
+      const c = await tx.insuranceCarrier.findUnique({ where: { id: params.id } });
+      if (!c) throw notFound("Carrier");
+      const row = await tx.insuranceCarrier.update({ where: { id: c.id }, data: body });
+      if (body.name && body.name !== c.name) {
+        await tx.clinicInsurance.updateMany({ where: { carrierId: c.id }, data: { name: body.name } });
+      }
+      await audit(tx, actor, {
+        action: body.archived === true ? "Archived insurance carrier" : body.archived === false ? "Restored insurance carrier" : "Updated insurance carrier",
+        category: "library",
+        target: row.name,
+        before: c,
+        after: row,
+      });
+      return row;
+    }),
 );
 
-export const DELETE = handler({ summary: "Remove a master carrier (clinic copies become custom carriers)", access: { kind: "platform", permission: "admin:libraries:edit" }, params }, async ({ params, actor }) =>
-  withPlatform(async (tx) => {
-    const c = await tx.insuranceCarrier.findUnique({ where: { id: params.id } });
-    if (!c) throw notFound("Carrier");
-    await tx.clinicInsurance.updateMany({ where: { carrierId: c.id }, data: { carrierId: null, custom: true } });
-    await tx.insuranceCarrier.delete({ where: { id: c.id } });
-    await audit(tx, actor, { action: "Removed insurance carrier", category: "settings", target: c.name });
-    return { ok: true };
-  }),
+export const DELETE = handler(
+  { summary: "Delete a master insurance carrier", access: { kind: "platform", permission: "libraries:write" }, params: paramsSchema },
+  async ({ params, actor }) =>
+    withPlatform(async (tx) => {
+      const c = await tx.insuranceCarrier.findUnique({ where: { id: params.id } });
+      if (!c) throw notFound("Carrier");
+      await tx.clinicInsurance.updateMany({ where: { carrierId: c.id }, data: { carrierId: null, custom: true } });
+      await tx.insuranceCarrier.delete({ where: { id: c.id } });
+      await audit(tx, actor, { action: "Deleted insurance carrier", category: "library", target: c.name, before: c });
+      return { ok: true };
+    }),
 );

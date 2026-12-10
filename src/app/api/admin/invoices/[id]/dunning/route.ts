@@ -8,7 +8,7 @@ import { enqueueMessages } from "@/server/jobs/queue";
 import { zId } from "@/lib/schemas";
 
 /** Dunning emails go through the real queue to the clinic's alert email (logged as clinic-bound emails). */
-export const POST = handler({ summary: "Send a dunning email for an overdue invoice (queued, logged)", access: { kind: "platform", permission: "admin:billing" }, params: z.object({ id: zId }) }, async ({ params, actor }) => {
+export const POST = handler({ summary: "Send a dunning email for an overdue invoice (queued, logged)", access: { kind: "platform", permission: "billing:write" }, params: z.object({ id: zId }) }, async ({ params, actor }) => {
   const { invoice, jobs } = await withPlatform(async (tx) => {
     const inv = await tx.invoice.findUnique({ where: { id: params.id }, include: { clinic: true } });
     if (!inv) throw notFound("Invoice");

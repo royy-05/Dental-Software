@@ -3,26 +3,87 @@ import { handler } from "@/server/http";
 import { withPlatform } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, notFound } from "@/server/errors";
-import { toUser } from "@/server/mappers";
 import { revokeAllSessions } from "@/server/auth/login";
-import { zId } from "@/lib/schemas";
+import { zId, zName } from "@/lib/schemas";
 
-export const PATCH = handler({ summary: "Deactivate/reactivate, force 2FA, or move a user into a clinic group", access: { kind: "platform", permission: "admin:users:edit" }, params: z.object({ id: zId }), body: z.object({ active: z.boolean().optional(), forceTwoFactor: z.boolean().optional(), groupId: zId.nullable().optional() }) }, async ({ params, body, actor, auth }) =>
-  withPlatform(async (tx) => {
-    const u = await tx.user.findUnique({ where: { id: params.id }, include: { memberships: true } });
-    if (!u) throw notFound("User");
-    if (u.id === auth.userId && body.active === false) throw badRequest("You cannot deactivate yourself.");
-    if (body.groupId) {
-      // Group-level users (6.3) get access to every location in the group as Clinic Manager, keeping any higher role they already have.
-      const clinics = await tx.clinic.findMany({ where: { groupId: body.groupId, deletedAt: null }, select: { id: true } });
-      for (const c of clinics) {
-        if (!u.memberships.some((m) => m.clinicId === c.id)) await tx.membership.create({ data: { userId: u.id, clinicId: c.id, role: "clinic_manager" } });
+const patchSchema = z.object({
+  name: zName().optional(),
+  platformRole: z.enum(["super_admin", "support_agent", "billing_admin"]).optional(),
+  active: z.boolean().optional(),
+});
+
+export const PATCH = handler(
+  {
+    summary: "Update a platform user role, active status or name (guarded + re-authenticated)",
+    access: { kind: "platform", permission: "users:write" },
+    requireReauth: true,
+    params: z.object({ id: zId }),
+    body: patchSchema,
+  },
+  async ({ params, body, actor, auth }) =>
+    withPlatform(async (tx) => {
+      const u = await tx.user.findUnique({ where: { id: params.id } });
+      if (!u || !u.platformRole) throw notFound("Platform user");
+
+      if (u.id === auth.userId && body.active === false) {
+        throw badRequest("You cannot deactivate your own account.");
       }
-    }
-    const row = await tx.user.update({ where: { id: u.id }, data: { active: body.active, forceTwoFactor: body.forceTwoFactor, groupId: body.groupId === undefined ? undefined : body.groupId }, include: { memberships: true } });
-    const what = body.active === false ? "Deactivated user" : body.active === true ? "Reactivated user" : body.forceTwoFactor ? "Forced 2FA" : body.forceTwoFactor === false ? "Removed 2FA requirement" : body.groupId ? "Added group user" : "Removed group user";
-    await audit(tx, actor, { action: what, category: "user", target: `${u.name} (${u.email})` });
-    if (body.active === false) await revokeAllSessions(u.id);
-    return toUser(row);
-  }),
+      if (u.id === auth.userId && body.platformRole && body.platformRole !== u.platformRole) {
+        throw badRequest("You cannot change your own role.");
+      }
+
+      const willDemote = body.platformRole !== undefined && body.platformRole !== "super_admin";
+      const willDeactivate = body.active === false;
+      if (u.platformRole === "super_admin" && u.active && (willDemote || willDeactivate)) {
+        const otherAdmins = await tx.user.count({
+          where: { id: { not: u.id }, platformRole: "super_admin", active: true },
+        });
+        if (otherAdmins < 1) {
+          throw badRequest("The last active Super Admin cannot be demoted or deactivated.");
+        }
+      }
+
+      const row = await tx.user.update({
+        where: { id: u.id },
+        data: {
+          name: body.name,
+          platformRole: body.platformRole,
+          active: body.active,
+        },
+      });
+
+      const roleChanged = body.platformRole !== undefined && body.platformRole !== u.platformRole;
+      const deactivated = body.active === false;
+      if (roleChanged || deactivated) {
+        await revokeAllSessions(u.id);
+      }
+
+      await audit(tx, actor, {
+        action: deactivated
+          ? "Deactivated platform user"
+          : body.active === true
+            ? "Reactivated platform user"
+            : roleChanged
+              ? `Changed role to ${row.platformRole}`
+              : "Updated platform user",
+        category: "user",
+        target: `${u.name} (${u.email})`,
+        before: { name: u.name, platformRole: u.platformRole, active: u.active },
+        after: { name: row.name, platformRole: row.platformRole, active: row.active },
+      });
+
+      return {
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        platformRole: row.platformRole,
+        active: row.active,
+        twoFactor: row.twoFactor,
+        forceTwoFactor: row.forceTwoFactor,
+        failedLogins: row.failedLogins,
+        lockedUntil: row.lockedUntil?.toISOString() ?? null,
+        lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
+        createdAt: row.createdAt.toISOString(),
+      };
+    }),
 );

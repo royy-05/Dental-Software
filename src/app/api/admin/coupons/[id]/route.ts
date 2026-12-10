@@ -6,7 +6,7 @@ import { notFound } from "@/server/errors";
 import { toCoupon } from "@/server/mappers";
 import { zId } from "@/lib/schemas";
 
-export const PATCH = handler({ summary: "Enable or disable a coupon", access: { kind: "platform", permission: "admin:billing" }, params: z.object({ id: zId }), body: z.object({ active: z.boolean() }) }, async ({ params, body, actor }) =>
+export const PATCH = handler({ summary: "Enable or disable a coupon", access: { kind: "platform", permission: "billing:write" }, params: z.object({ id: zId }), body: z.object({ active: z.boolean() }) }, async ({ params, body, actor }) =>
   withPlatform(async (tx) => {
     const c = await tx.coupon.findUnique({ where: { id: params.id } });
     if (!c) throw notFound("Coupon");
