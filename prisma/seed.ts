@@ -6,7 +6,7 @@ async function main() {
   const client = createPrismaClient(url);
   const started = Date.now();
   const result = await seedDatabase({ client });
-  console.log(`Seeded ${result.clinics} clinics, ${result.users} users, ${result.appointments} appointments in ${Date.now() - started} ms`);
+  console.log(`Seed complete: ${result.plans} plans, ${result.users} super admin (${result.createdAdmin ? "created" : "existing preserved"}) in ${Date.now() - started} ms`);
   await client.$disconnect();
 }
 

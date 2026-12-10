@@ -1,207 +1,162 @@
-# Kivi Health Booking Platform — Phase 2A (production backend)
+# Kivi Health Booking Platform
 
-A multi-clinic healthcare appointment booking SaaS built from
-[`docs/Kivi_Health_Booking_Platform_Scope_of_Work.docx`](docs/Kivi_Health_Booking_Platform_Scope_of_Work.docx)
-(plain-text copy: [`docs/spec.txt`](docs/spec.txt)).
+A multi-clinic healthcare appointment booking SaaS designed for practices across Dubai and India, including dental, physiotherapy, dermatology and multi-location groups.
 
-Phase 1 was a clickable prototype that ran on fake data in the browser. Phase 2A (this branch) adds the real
-backend: Postgres with row-level security, logins with 2FA, a transactional booking engine, an API for every
-module, a message queue and worker, SQL reports, end-to-end tests and CI. The three panels (patient widget,
-clinic panel, super admin panel) now read and write through that API. All demo data is still fake.
-
-Status: [`docs/phase2a-status.md`](docs/phase2a-status.md) · API: [`docs/api.md`](docs/api.md) · Decisions: [`docs/assumptions.md`](docs/assumptions.md)
+Spec reference: [`docs/spec.txt`](docs/spec.txt) | Roadmap: [`docs/roadmap.md`](docs/roadmap.md) | API: [`docs/api.md`](docs/api.md) | Decisions: [`docs/assumptions.md`](docs/assumptions.md)
 
 ## Quick Start (Automated for Windows, macOS & Linux)
 
 Requirements: Node.js 22+, npm, Docker Desktop (for PostgreSQL).
 
-Run the automated setup script (creates `.env` with secure crypto keys if missing, boots Docker, runs Prisma migrations and seeds demo data):
+1. Install dependencies:
+   ```powershell
+   npm install
+   ```
+2. Configure environment variables (`.env`):
+   Run setup once to generate `.env` (with crypto secrets) and boot Postgres, OR copy `.env.example` to `.env` first:
+   ```powershell
+   npm run setup
+   ```
+   Open `.env` and ensure you configure your initial super admin credentials, public contact email and optional SMTP settings:
+   - `PUBLIC_CONTACT_EMAIL`: displayed in the landing page "Request a demo" `mailto:` links and legal notices
+   - `SUPER_ADMIN_EMAIL`: email for the initial platform Super Admin account
+   - `SUPER_ADMIN_NAME`: display name for the initial platform Super Admin
+   - `SUPER_ADMIN_PASSWORD`: initial password (minimum 12 characters, never overwritten if user already exists)
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`
+
+3. Re-seed after changing `SUPER_ADMIN_*` (only needed if `.env` was edited after initial `setup`):
+   ```powershell
+   npm run db:seed
+   ```
+
+4. Start the Next.js server and pg-boss worker in two terminal windows:
+
+   **Terminal 1 (Next.js web app):**
+   ```powershell
+   npm run dev
+   ```
+
+   **Terminal 2 (pg-boss background worker for queued emails & schedules):**
+   ```powershell
+   npm run worker
+   ```
+
+Open `http://localhost:3000` in your browser for the public landing page, or `http://localhost:3000/admin/login` for the Super Admin Portal.
+
+## First Super Admin Login & 2FA Setup
+
+1. Seed creates **only one user**: your initial `super_admin` (`SUPER_ADMIN_EMAIL`) plus the three plain plans (`Starter`, `Growth`, `Scale`, price `0`), default platform settings, feature flags and global email templates. No fake patients, demo clinics or test passwords are seeded.
+2. Visit `/admin/login` and sign in with `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD`.
+3. Every platform user must complete TOTP 2FA setup on first login: scan the QR code or copy the manual key, verify a 6-digit code and store the 10 single-use recovery codes shown once.
+
+## Testing Email With the Console Driver
+
+When `SMTP_HOST` is left empty in `.env`, Kivi Health automatically switches to its built-in **console email driver**:
+- Queueing an invite (platform user or clinic owner), password reset, new device login notice, ticket reply or test email outputs the full rendered message and action link (`APP_BASE_URL/admin/...`) directly to the terminal running `npm run worker` (or `npm run dev` on direct triggers).
+- Inside `/admin/system`, click **Send test email** (or inspect `/admin/messaging`) to verify delivery status and retry failed jobs.
+- To send real emails, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM` in `.env` and restart the server and worker.
+
+## Resetting the Database (`db:reset`)
+
+To drop all tables/data, re-run Prisma migrations, recreate the pg-boss schema and run the clean idempotent seed:
 
 ```powershell
-npm install
-npm run setup
+$env:CONFIRM_DB_RESET="yes"
+npm run db:reset
 ```
 
-Then start the application in two terminal windows:
+`scripts/db-reset.cjs` enforces a confirmation check and **refuses to run when `NODE_ENV=production`**.
 
-**Terminal 1 (Next.js web app):**
-```powershell
-npm run dev
-```
+## Environment Variables
 
-**Terminal 2 (pg-boss background worker for notifications & reminders):**
-```powershell
-npm run worker
-```
-
-Open http://localhost:3000 in your browser.
-
-Demo accounts (password `Demo-Passw0rd-2026`) are listed on `/login` while `DEMO_MODE=true`. Never enable `DEMO_MODE` in production.
-
----
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | Runtime URL using `kivi_app` RLS role |
+| `DIRECT_DATABASE_URL` | Yes | Owner migration URL (`kivi`) |
+| `TEST_DATABASE_URL` / `TEST_DIRECT_DATABASE_URL` | Tests | Dedicated test DB URLs |
+| `POSTGRES_PORT` | Docker | Host port exposed by `docker-compose.yml` (match port in DB URLs) |
+| `AUTH_SECRET`, `APP_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET` | Yes | High-entropy random secrets (`>= 32` chars) |
+| `APP_BASE_URL` | Yes | Base URL used in email invite/reset links (e.g. `http://localhost:3000`) |
+| `PUBLIC_CONTACT_EMAIL` | Yes | Contact email for landing page demo requests and legal drafts |
+| `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_NAME`, `SUPER_ADMIN_PASSWORD` | Seed | Initial Super Admin (password min 12 chars) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Optional | Leave `SMTP_HOST` blank to print full emails in console |
+| `TRUST_PROXY`, `TRUST_PROXY_HOPS` | Optional | Keep `TRUST_PROXY="false"` locally; set `"true"` behind a reverse proxy |
+| `EMBED_ALLOWED_ORIGINS` | Optional | Comma/space-separated frame ancestors for future widget embeds |
+| `APP_VERSION` | Optional | Shown in System health tab (defaults to `0.1.0`) |
 
 ## Manual Windows Setup (Step-by-Step)
 
-If you prefer running each step manually on Windows PowerShell:
-
-1. **Start Docker Postgres:**
+1. Start Docker Postgres:
    ```powershell
    docker compose up -d
    ```
-
-2. **Configure Environment:**
-   Copy `.env.example` to `.env`:
+2. Copy `.env.example` to `.env`:
    ```powershell
    Copy-Item .env.example .env
    ```
-   Generate secure random keys with Node.js crypto (no OpenSSL or bash required):
+   Generate 32-byte keys with Node crypto (no bash or OpenSSL needed):
    ```powershell
    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
    ```
-   Paste the generated string into `AUTH_SECRET`, `APP_ENCRYPTION_KEY`, and `LINK_SIGNING_SECRET` in `.env`.
-
-   *Note for custom ports:* If host port 5432 is already used by another service, set `POSTGRES_PORT="55432"` in `.env` and update the port in `DATABASE_URL`, `DIRECT_DATABASE_URL`, `TEST_DATABASE_URL`, and `TEST_DIRECT_DATABASE_URL` to `55432`.
-
-3. **Install dependencies & generate Prisma client:**
+   Set `AUTH_SECRET`, `APP_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `SUPER_ADMIN_*` and `PUBLIC_CONTACT_EMAIL` in `.env`.
+   If port `5432` is already occupied, set `POSTGRES_PORT="55432"` and update the port in all 4 database URLs to `55432`.
+3. Install packages & generate Prisma Client:
    ```powershell
    npm install
    npx prisma generate
    ```
-
-4. **Deploy database migrations and seed:**
+4. Apply migrations, pg-boss setup and clean seed:
    ```powershell
    npm run db:setup
    ```
-
-5. **Start dev server and background worker:**
+5. Start web server and worker:
    ```powershell
    npm run dev
-   # In a second terminal:
+   # Second terminal:
    npm run worker
    ```
 
----
-
 ## Troubleshooting
 
-### 1. Port already in use (Error: bind: address already in use)
-- **Problem**: Host port `5432` or `5433` is already in use by a local PostgreSQL installation or another Docker container.
-- **Solution**:
-  1. Open `.env` and set `POSTGRES_PORT="55432"` (or any free port).
-  2. In `.env`, change the port in all database connection strings to match `55432`:
-     ```env
-     DATABASE_URL="postgresql://kivi_app:kivi_app_local_only@localhost:55432/kivi"
-     DIRECT_DATABASE_URL="postgresql://kivi:kivi_local_only@localhost:55432/kivi"
-     TEST_DATABASE_URL="postgresql://kivi_app:kivi_app_local_only@localhost:55432/kivi_test"
-     TEST_DIRECT_DATABASE_URL="postgresql://kivi:kivi_local_only@localhost:55432/kivi_test"
-     ```
-  3. Restart the container:
-     ```powershell
-     docker compose down
-     docker compose up -d
-     ```
+### 1. Port already in use (`bind: address already in use`)
+- Set `POSTGRES_PORT="55432"` (or another free port) in `.env` and match the port in `DATABASE_URL`, `DIRECT_DATABASE_URL`, `TEST_DATABASE_URL`, and `TEST_DIRECT_DATABASE_URL`.
+- Restart Docker:
+  ```powershell
+  docker compose down
+  docker compose up -d
+  ```
 
 ### 2. Docker not running
-- **Problem**: Running `docker compose up -d` fails with `error during connect: ... open //./pipe/docker_engine: The system cannot find the file specified`.
-- **Solution**:
-  1. Launch **Docker Desktop** from the Windows Start menu.
-  2. Wait until the Docker status icon in the system tray shows green ("Engine running").
-  3. In Docker Desktop Settings → General, ensure **WSL 2 based engine** is enabled.
-  4. Retry `npm run setup` or `docker compose up -d`.
+- Launch **Docker Desktop** from the Windows Start menu, wait for the tray icon to report **Engine running**, confirm **WSL 2 based engine** is enabled in General settings, and retry `docker compose up -d`.
 
-### 3. P1000 Authentication Error (`Authentication failed against database server for kivi_app`)
-- **Problem**: The runtime user `kivi_app` cannot authenticate or has `NOLOGIN` set. This occurs on Windows if git checked out `docker/postgres-init.sh` with Windows CRLF line endings, causing Alpine's `/bin/sh` to fail during container volume initialization.
-- **Solution**:
-  1. Ensure line endings for `*.sh` files are LF (enforced by the repository's `.gitattributes`).
-  2. If the volume was already created with invalid roles, fix the permissions directly:
-     ```powershell
-     docker exec -i dental-software-db-1 psql -U kivi -d kivi -c "ALTER ROLE kivi_app WITH LOGIN PASSWORD 'kivi_app_local_only';"
-     ```
-  3. Alternatively, recreate the Docker volume cleanly:
-     ```powershell
-     docker compose down -v
-     docker compose up -d
-     npm run db:setup
-     ```
+### 3. P1000 Authentication Error (`Authentication failed for kivi_app`)
+- Ensure `docker/postgres-init.sh` has LF endings (`.gitattributes` enforces this) or run:
+  ```powershell
+  docker exec -i dental-software-db-1 psql -U kivi -d kivi -c "ALTER ROLE kivi_app WITH LOGIN PASSWORD 'kivi_app_local_only';"
+  ```
 
-### 4. EPERM / Lock Errors inside OneDrive Folder
-- **Problem**: On Windows, keeping the repository inside a synced OneDrive folder (`OneDrive\Attachments\...`) causes OneDrive to lock files during active writes, triggering `EPERM: operation not permitted` during `npm run build`, `npm install`, or `.next` cache operations.
-- **Solution**:
-  1. Pause OneDrive syncing while actively developing: right-click the OneDrive cloud icon in your taskbar → *Pause syncing* → *2 hours*.
-  2. Add `.next` to your ignored files and ensure your OneDrive settings do not keep offline locks on temporary build artifacts.
-  3. If persistent EPERM errors occur, remove the `.next` directory and rebuild:
-     ```powershell
-     Remove-Item -Recurse -Force .next
-     npm run dev
-     ```
+### 4. EPERM Errors inside OneDrive Folder
+- Pause OneDrive syncing for 2 hours from the taskbar icon during heavy installs or builds. If stale locks occur in `.next`, remove `.next` and restart `npm run dev`.
 
----
+## Active vs Staged Routes
+
+- `/` : Public landing page
+- `/privacy`, `/terms` : Legal draft notices
+- `/admin/login`, `/admin/invite/[token]`, `/admin/forgot-password`, `/admin/reset-password/[token]` : Super Admin authentication & mandatory 2FA onboarding
+- `/admin/*` : 13-tab Super Admin Portal + `/admin/account` profile menu
+- `/clinic/login` : Displays "Clinic login opens soon"
+- `/clinic/*`, `/book/*`, `/embed-demo` : Feature-gated via `src/lib/features.ts` (return 404 until enabled in later phases)
 
 ## Scripts
 
-| Command | What it does |
+| Command | Purpose |
 | --- | --- |
-| `npm run setup` | One-command setup: creates `.env`, boots Docker, generates Prisma, runs migrations and seed |
-| `npm run dev` / `npm run build && npm start` | Next.js app |
-| `npm run worker` | pg-boss worker: message delivery, reminders, daily summaries, hourly maintenance |
-| `npm run db:setup` | `prisma migrate deploy`, create the job queue, seed the demo data |
-| `npm run db:seed` | Re-seed the demo data (also available from the super admin dashboard in demo mode) |
-| `npm run check` | lint + typecheck + vitest (unit and Postgres integration tests; needs `TEST_DATABASE_URL`) |
-| `npm run test:unit` | Unit tests only (cross-platform, skips database setup) |
-| `npm run test:e2e` | Playwright end-to-end tests against the running app and the seeded database |
-| `npm run docs:api` | Regenerate `docs/api.md` from the route specs |
-
-### Security & Reverse Proxy Environment Variables
-
-- `TRUST_PROXY` (`"false"` default): Leave `"false"` locally or when exposed directly so spoofed `X-Forwarded-For` headers are ignored. Set `"true"` only behind a reverse proxy that appends the peer IP.
-- `TRUST_PROXY_HOPS` (`"1"` default): Number of trusted proxy hops counted from the right of `X-Forwarded-For` (preventing client-supplied leftmost spoofing).
-- `EMBED_ALLOWED_ORIGINS` (`""` default): Comma- or space-separated external origins allowed to frame `/book/*` (`frame-ancestors` in CSP) and submit embedded public booking requests. Defaults to same-origin (`'self'`) only.
-
-## Stack
-
-Next.js 15 (App Router, route handlers) · TypeScript · PostgreSQL 16 + Prisma (row-level security) · Auth.js
-(credentials, server-side sessions) · argon2id · TOTP · zod · pg-boss · Resend (email) · TanStack Query · Zustand
-(UI state only) · Tailwind CSS · shadcn/ui-style components · Recharts · Vitest · Playwright · GitHub Actions.
-
-## Where things are
-
-| Path | What |
-| --- | --- |
-| `/login`, `/forgot-password`, `/reset-password/[token]`, `/invite/[token]`, `/account/security` | Real sign-in with 2FA, invites, resets, 2FA enrolment |
-| `/book/[clinicSlug]` | Patient booking widget (themes, `referrer_id`, `utm_*`, `gclid`, `fbclid`, `theme`, `embed=1`) |
-| `/book/[clinicSlug]/confirmed/[token]`, `/book/[clinicSlug]/manage/[token]` | Confirmation and signed reschedule/cancel links |
-| `/embed-demo` | Inline, popup and floating "Book Online" embed modes |
-| `/clinic/...` | Clinic panel: 11 modules (section 5), step and form builder (section 4) |
-| `/admin/...` | Super admin panel (section 6) |
-| `/api/...` | 146 endpoints, see `docs/api.md` |
-
-```
-src/
-  app/api/                   route handlers (public, clinics, admin, auth, webhooks)
-  server/
-    http.ts                  handler(): authenticate -> authorize -> validate -> act
-    db.ts                    withTenant / withPlatform (RLS scopes)
-    auth/                    passwords, TOTP, sessions, login, invites and resets
-    services/                booking engine, notifications, config, flow, reports (SQL), admin, public bundle
-    jobs/                    pg-boss queue, worker, delivery, daily summary, retention
-    messaging/               email and SMS adapters
-    links.ts                 signed patient links
-  lib/                       pure logic shared with the browser: slots, flow rules, notify rules, zod schemas, api hooks
-  components/                UI (clinic, admin, widget, builder, appointments, reports, settings)
-  types/index.ts             domain types (spec field names)
-  mock/                      demo data generators (seed only)
-prisma/                      schema and migrations (init, rls)
-scripts/                     setup-jobs, docs-api, env preload
-e2e/                         Playwright tests
-```
-
-## What is real vs simulated
-
-Real: logins, 2FA, sessions and idle timeout, permissions on the server, clinic isolation in the database,
-bookings and holds under a lock, signed patient links, every clinic and admin setting, the step and form builder,
-notifications in a queue with a worker (email through Resend when configured), two-way SMS handling, reminders,
-quiet hours, daily summaries, audit log, patient export/delete and retention, reports in SQL.
-
-Simulated or stubbed: SMS sending (mock driver; Twilio/MSG91 stubs), email delivery/open tracking, OTP on the
-widget (shown in a toast), file storage (name and size only), Reserve with Google, PMS sync, Stripe, calendar
-sync, custom domains, backups. See `docs/phase2a-status.md` for the full list.
+| `npm run setup` | Create `.env` if missing, boot Docker, run `prisma generate` and `db:setup` |
+| `npm run db:setup` | Run `prisma migrate deploy`, initialize pg-boss schema, seed super admin + plans |
+| `npm run db:seed` | Re-run clean idempotent seed (never overwrites existing passwords) |
+| `npm run db:reset` | Drop, migrate and re-seed (refuses `NODE_ENV=production`; set `CONFIRM_DB_RESET=yes`) |
+| `npm run dev` | Next.js development server |
+| `npm run worker` | pg-boss background worker (email queue, schedules, retention purge) |
+| `npm run lint` | ESLint check |
+| `npm run typecheck` | TypeScript check (`tsc --noEmit`) |
+| `npm run build` | Next.js production build |
