@@ -7,11 +7,12 @@ const STEP_RANK: Record<StepKey, number> = { reason: 0, provider: 1, datetime: 2
 /** Widget funnel events (section 3 "drop-off tracking"): raw events plus one aggregated session row. No PHI. */
 export async function recordWidgetEvents(tx: Tx, clinicId: string, sessionId: string, events: { name: WidgetEventName; step?: StepKey; reasonId?: string; source: Source }[], now = new Date()) {
   const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { timeZone: true } });
-  let session = await tx.widgetSession.findUnique({ where: { id: sessionId } });
-  if (!session) {
-    const local = nowInZone(clinic.timeZone, now);
-    session = await tx.widgetSession.create({ data: { id: sessionId, clinicId, at: now, localHour: local.getHours(), localWeekday: local.getDay() as Weekday, source: events[0]?.source ?? "direct", furthestStep: "reason" } });
-  }
+  const local = nowInZone(clinic.timeZone, now);
+  const session = await tx.widgetSession.upsert({
+    where: { id: sessionId },
+    create: { id: sessionId, clinicId, at: now, localHour: local.getHours(), localWeekday: local.getDay() as Weekday, source: events[0]?.source ?? "direct", furthestStep: "reason" },
+    update: {},
+  });
   let furthest = session.furthestStep as StepKey;
   let reasonId = session.reasonId;
   let booked = session.booked;
