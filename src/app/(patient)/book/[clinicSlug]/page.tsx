@@ -1,5 +1,7 @@
 "use client";
 
+import { notFound } from "next/navigation";
+import { FEATURES } from "@/lib/features";
 import { use, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import type { WidgetTheme } from "@/types";
@@ -11,6 +13,7 @@ import { parseAttribution } from "@/components/widget/attribution";
 const THEMES: WidgetTheme[] = ["compact", "full_page", "reason_first"];
 
 export default function BookPage({ params }: { params: Promise<{ clinicSlug: string }> }) {
+  if (!FEATURES.patientWidget) notFound();
   const { clinicSlug } = use(params);
   const search = useSearchParams();
   const bundle = usePublicClinic(clinicSlug);

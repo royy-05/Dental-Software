@@ -45,17 +45,19 @@ export interface NotifyParams {
  */
 export async function queueNotifications(tx: Tx, event: NotifyEvent, p: NotifyParams): Promise<QueuedJob[]> {
   const now = p.now ?? new Date();
-  const [templates, optOutRows, platform] = await Promise.all([effectiveTemplates(tx, p.clinic.id), tx.optOut.findMany({ where: { clinicId: p.clinic.id } }), platformSettings(tx)]);
+  const [templates, optOutRows] = await Promise.all([
+    effectiveTemplates(tx, p.clinic.id),
+    tx.optOut.findMany({ where: { clinicId: p.clinic.id } }),
+  ]);
   const optOuts: OptOut[] = optOutRows.map(toOptOut);
   const baseUrl = p.baseUrl ?? process.env.APP_BASE_URL ?? "http://localhost:3000";
   const token = manageTokenFor({ id: p.appointment.id, version: p.appointment.version ?? 1, startUtc: zonedWallToUtc(p.appointment.start, p.clinic.timeZone) });
   const appointment: Appointment = { ...p.appointment, token };
   const ctxBase = { clinic: p.clinic, appointment, reason: p.reason, provider: p.provider, templates, now, baseUrl: baseUrl.replace(/\/$/, "") };
   const drafts = draftMessages(event, ctxBase);
-  const quietHours = { start: platform?.messaging.quietHoursStart ?? 21, end: platform?.messaging.quietHoursEnd ?? 8 };
   const jobs: QueuedJob[] = [];
   for (const d of drafts) {
-    const disp = dispositionFor(d, { clinic: p.clinic, optOuts, now, quietHours });
+    const disp = dispositionFor(d, { clinic: p.clinic, optOuts, now });
     const scheduledFor = disp.kind === "deferred" ? zonedWallToUtc(toWall(disp.scheduledFor), p.clinic.timeZone) : null;
     const row = await tx.messageLog.create({
       data: {

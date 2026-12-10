@@ -10,6 +10,7 @@ async function main() {
   if (!url) throw new Error("DIRECT_DATABASE_URL is not set");
   const boss = newBoss({ connectionString: url, migrate: true, supervise: false });
   await boss.start();
+  await boss.createQueue(QUEUES.sendEmail, { retryLimit: 3, retryBackoff: true, retentionSeconds: 7 * 86400 });
   await boss.createQueue(QUEUES.sendMessage, { retryLimit: 3, retryBackoff: true, retentionSeconds: 7 * 86400 });
   await boss.createQueue(QUEUES.hourlyTick, { retryLimit: 0, retentionSeconds: 86400 });
   await boss.createQueue(QUEUES.purgeDeletedClinics, { retryLimit: 2, retryBackoff: true, retentionSeconds: 7 * 86400 });
@@ -23,7 +24,7 @@ async function main() {
   await prisma.$executeRawUnsafe("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO kivi_app");
   await prisma.$executeRawUnsafe("ALTER DEFAULT PRIVILEGES IN SCHEMA pgboss GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kivi_app");
   await prisma.$disconnect();
-  console.log("Job queue ready (schema pgboss, queues: send-message, hourly-tick, purge-deleted-clinics)");
+  console.log("Job queue ready (schema pgboss, queues: send-email, send-message, hourly-tick, purge-deleted-clinics)");
 }
 
 main().catch((e) => {

@@ -1,29 +1,33 @@
-import { Resend } from "resend";
-import { log } from "../log";
+import nodemailer from "nodemailer";
+import type SMTPTransport from "nodemailer/lib/smtp-transport";
 
-/** Email adapter. Drivers: resend (production), console (dev: logs only an id, never content), memory (tests). */
+/**
+ * Email delivery adapter over SMTP (nodemailer).
+ * When SMTP_HOST is empty, prints the full message (including links) to the console.
+ */
 export interface EmailMessage {
   to: string;
   subject: string;
   text: string;
   html?: string;
-  /** Idempotency / correlation id (delivery log row id) */
+  /** Correlation id (delivery log row id) */
   id?: string;
 }
+
 export interface SendResult {
   providerMessageId: string;
 }
+
 export interface EmailAdapter {
   name: string;
   send(msg: EmailMessage): Promise<SendResult>;
 }
 
-/** Sent messages when EMAIL_DRIVER=memory (tests and e2e inspection). */
 export const memoryOutbox: EmailMessage[] = [];
 
 class MemoryEmail implements EmailAdapter {
   name = "memory";
-  async send(msg: EmailMessage) {
+  async send(msg: EmailMessage): Promise<SendResult> {
     memoryOutbox.push(msg);
     return { providerMessageId: `mem_${memoryOutbox.length}` };
   }
@@ -31,48 +35,99 @@ class MemoryEmail implements EmailAdapter {
 
 class ConsoleEmail implements EmailAdapter {
   name = "console";
-  async send(msg: EmailMessage) {
+  constructor(private from: string) {}
+  async send(msg: EmailMessage): Promise<SendResult> {
     const providerMessageId = `console_${Date.now().toString(36)}`;
-    log.info("email.send (console driver)", { providerMessageId, ref: msg.id });
+    console.log(
+      [
+        "---------------- CONSOLE EMAIL ----------------",
+        `ID:      ${providerMessageId}${msg.id ? ` (ref ${msg.id})` : ""}`,
+        `From:    ${this.from}`,
+        `To:      ${msg.to}`,
+        `Subject: ${msg.subject}`,
+        "-----------------------------------------------",
+        msg.text,
+        "-----------------------------------------------",
+      ].join("\n"),
+    );
     return { providerMessageId };
   }
 }
 
-class ResendEmail implements EmailAdapter {
-  name = "resend";
-  private client: Resend;
+class SmtpEmail implements EmailAdapter {
+  name = "smtp";
+  private transporter: nodemailer.Transporter<SMTPTransport.SentMessageInfo>;
   constructor(
-    apiKey: string,
     private from: string,
+    opts: { host: string; port: number; secure: boolean; user?: string; pass?: string },
   ) {
-    this.client = new Resend(apiKey);
+    this.transporter = nodemailer.createTransport({
+      host: opts.host,
+      port: opts.port,
+      secure: opts.secure,
+      ...(opts.user ? { auth: { user: opts.user, pass: opts.pass ?? "" } } : {}),
+    });
   }
-  async send(msg: EmailMessage) {
-    const res = await this.client.emails.send(
-      { from: this.from, to: msg.to, subject: msg.subject, text: msg.text, html: msg.html },
-      msg.id ? { idempotencyKey: msg.id } : undefined,
-    );
-    if (res.error) throw new Error(`Resend error: ${res.error.name}`);
-    return { providerMessageId: res.data?.id ?? "unknown" };
+
+  async send(msg: EmailMessage): Promise<SendResult> {
+    const info = await this.transporter.sendMail({
+      from: this.from,
+      to: msg.to,
+      subject: msg.subject,
+      text: msg.text,
+      html: msg.html,
+      headers: msg.id ? { "X-Kivi-Ref": msg.id } : undefined,
+    });
+    return { providerMessageId: info.messageId || `smtp_${Date.now().toString(36)}` };
   }
+}
+
+export function smtpStatus() {
+  const host = (process.env.SMTP_HOST ?? "").trim();
+  const port = Number(process.env.SMTP_PORT || 587);
+  const secure = process.env.SMTP_SECURE === "true";
+  const from = process.env.EMAIL_FROM ?? "Kivi Health <no-reply@kivihealth.example.com>";
+  return {
+    configured: host.length > 0,
+    driver: host.length > 0 ? ("smtp" as const) : ("console" as const),
+    host: host || undefined,
+    port,
+    secure,
+    from,
+    userSet: Boolean((process.env.SMTP_USER ?? "").trim()),
+  };
 }
 
 let adapter: EmailAdapter | null = null;
+
 export function emailAdapter(): EmailAdapter {
   if (adapter) return adapter;
-  const driver = process.env.EMAIL_DRIVER ?? "console";
-  if (driver === "resend") {
-    const key = process.env.RESEND_API_KEY;
-    if (!key) throw new Error("EMAIL_DRIVER=resend needs RESEND_API_KEY");
-    adapter = new ResendEmail(key, process.env.EMAIL_FROM ?? "Kivi Health <bookings@example.com>");
-  } else if (driver === "memory") adapter = new MemoryEmail();
-  else adapter = new ConsoleEmail();
+  if (process.env.EMAIL_DRIVER === "memory") {
+    adapter = new MemoryEmail();
+    return adapter;
+  }
+  const st = smtpStatus();
+  if (st.configured && st.host) {
+    adapter = new SmtpEmail(st.from, {
+      host: st.host,
+      port: st.port,
+      secure: st.secure,
+      user: (process.env.SMTP_USER ?? "").trim() || undefined,
+      pass: process.env.SMTP_PASS ?? "",
+    });
+  } else {
+    adapter = new ConsoleEmail(st.from);
+  }
   return adapter;
 }
 
-/** For tests. */
+export function resetEmailAdapter() {
+  adapter = null;
+}
+
 export function setEmailAdapter(a: EmailAdapter | null) {
   adapter = a;
 }
 
-export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+export const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

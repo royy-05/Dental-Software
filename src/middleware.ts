@@ -1,13 +1,9 @@
 import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
 import { authConfig } from "./auth.config";
+import { FEATURES } from "./lib/features";
 import { bookFrameAncestors } from "./lib/origins";
 
-/**
- * Page guard: panel pages need a session cookie, otherwise redirect to /login. This only checks the signed JWT
- * (edge runtime); revocation, idle timeout and permissions are enforced by every API route.
- * Security headers and Content-Security-Policy are added to every response.
- */
 const { auth } = NextAuth(authConfig);
 
 function buildCsp(pathname: string): string {
@@ -45,15 +41,7 @@ function buildCsp(pathname: string): string {
   ].join("; ");
 }
 
-export default auth((req) => {
-  const { pathname, search } = req.nextUrl;
-  const needsLogin = pathname.startsWith("/clinic") || pathname.startsWith("/admin") || pathname.startsWith("/account");
-  if (needsLogin && !req.auth) {
-    const url = new URL("/login", req.nextUrl.origin);
-    url.searchParams.set("next", pathname + search);
-    return NextResponse.redirect(url);
-  }
-  const res = NextResponse.next();
+function applySecurityHeaders(res: NextResponse, pathname: string): NextResponse {
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
@@ -66,8 +54,46 @@ export default auth((req) => {
       pathname.startsWith("/login");
     res.headers.set("X-Frame-Options", deny ? "DENY" : "SAMEORIGIN");
   }
-  if (pathname.startsWith("/clinic") || pathname.startsWith("/admin")) res.headers.set("Cache-Control", "no-store");
+  if (pathname.startsWith("/clinic") || pathname.startsWith("/admin")) {
+    res.headers.set("Cache-Control", "no-store");
+  }
   return res;
+}
+
+const isPublicAdminAuthPath = (pathname: string) =>
+  pathname === "/admin/login" ||
+  pathname === "/admin/forgot-password" ||
+  pathname.startsWith("/admin/reset-password") ||
+  pathname.startsWith("/admin/invite");
+
+export default auth((req) => {
+  const { pathname, search } = req.nextUrl;
+
+  if (!FEATURES.clinicPanel && pathname.startsWith("/clinic") && pathname !== "/clinic/login") {
+    return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
+  }
+  if (!FEATURES.patientWidget && pathname.startsWith("/book")) {
+    return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
+  }
+  if (!FEATURES.embedDemo && pathname === "/embed-demo") {
+    return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
+  }
+
+  if (pathname.startsWith("/admin") && !isPublicAdminAuthPath(pathname) && !req.auth) {
+    const url = new URL("/admin/login", req.nextUrl.origin);
+    url.searchParams.set("next", pathname + search);
+    return NextResponse.redirect(url);
+  }
+
+  if ((pathname.startsWith("/clinic") && pathname !== "/clinic/login") || pathname.startsWith("/account")) {
+    if (!req.auth) {
+      const url = new URL(FEATURES.clinicLogin ? "/clinic/login" : "/admin/login", req.nextUrl.origin);
+      url.searchParams.set("next", pathname + search);
+      return NextResponse.redirect(url);
+    }
+  }
+
+  return applySecurityHeaders(NextResponse.next(), pathname);
 });
 
 export const config = {

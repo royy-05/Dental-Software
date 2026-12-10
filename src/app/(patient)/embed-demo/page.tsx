@@ -1,5 +1,7 @@
 "use client";
 
+import { notFound } from "next/navigation";
+import { FEATURES } from "@/lib/features";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CalendarCheck, Check, Copy, X } from "lucide-react";
@@ -43,6 +45,7 @@ function CodeBlock({ code, label }: { code: string; label: string }) {
 }
 
 export default function EmbedDemoPage() {
+  if (!FEATURES.embedDemo) notFound();
   const [slug, setSlug] = useState(DEMO_CLINICS[0].slug);
   const bundle = usePublicClinic(slug);
   const [popup, setPopup] = useState(false);

@@ -9,109 +9,64 @@ const envPath = path.join(rootDir, ".env");
 const envExamplePath = path.join(rootDir, ".env.example");
 
 console.log("\n=======================================================");
-console.log("🦷 Kivi Health Booking Platform — Setup");
+console.log("Kivi Health Booking Platform - Setup");
 console.log("=======================================================\n");
 
-// 1. Check & create .env
 if (fs.existsSync(envPath)) {
-  console.log("✓ Existing .env file found (preserving existing configuration).");
+  console.log("Existing .env file found (preserving existing configuration).");
 } else {
   if (!fs.existsSync(envExamplePath)) {
-    console.error("❌ Error: .env.example not found.");
+    console.error("Error: .env.example not found.");
     process.exit(1);
   }
 
-  console.log("Creating .env from .env.example with secure random secrets...");
+  console.log("Creating .env from .env.example with random cryptographic secrets...");
   let envContent = fs.readFileSync(envExamplePath, "utf8");
-
   const randBase64 = () => crypto.randomBytes(32).toString("base64");
+  const adminPw = `Kivi!${crypto.randomBytes(12).toString("base64url")}`;
 
-  const authSecret = randBase64();
-  const encryptionKey = randBase64();
-  const linkSecret = randBase64();
-  const smsSecret = randBase64();
-
-  envContent = envContent.replace(/^AUTH_SECRET=".*"|^AUTH_SECRET=/m, `AUTH_SECRET="${authSecret}"`);
-  envContent = envContent.replace(/^APP_ENCRYPTION_KEY=".*"|^APP_ENCRYPTION_KEY=/m, `APP_ENCRYPTION_KEY="${encryptionKey}"`);
-  envContent = envContent.replace(/^LINK_SIGNING_SECRET=".*"|^LINK_SIGNING_SECRET=/m, `LINK_SIGNING_SECRET="${linkSecret}"`);
-  envContent = envContent.replace(/^SMS_WEBHOOK_SECRET=".*"|^SMS_WEBHOOK_SECRET=/m, `SMS_WEBHOOK_SECRET="${smsSecret}"`);
+  envContent = envContent.replace(/^AUTH_SECRET=".*"|^AUTH_SECRET=/m, `AUTH_SECRET="${randBase64()}"`);
+  envContent = envContent.replace(/^APP_ENCRYPTION_KEY=".*"|^APP_ENCRYPTION_KEY=/m, `APP_ENCRYPTION_KEY="${randBase64()}"`);
+  envContent = envContent.replace(/^LINK_SIGNING_SECRET=".*"|^LINK_SIGNING_SECRET=/m, `LINK_SIGNING_SECRET="${randBase64()}"`);
+  envContent = envContent.replace(/^SUPER_ADMIN_PASSWORD=".*"|^SUPER_ADMIN_PASSWORD=/m, `SUPER_ADMIN_PASSWORD="${adminPw}"`);
 
   fs.writeFileSync(envPath, envContent, "utf8");
-  console.log("✓ Generated .env with cryptographic secrets.");
+  console.log("Generated .env. Review SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD in .env.");
 }
 
-// 2. Start Docker Postgres
 console.log("\nStarting Docker PostgreSQL container...");
 try {
   execSync("docker compose up -d", { stdio: "inherit", cwd: rootDir });
-  console.log("✓ Docker container started.");
-} catch (err) {
-  console.error("\n❌ Failed to start Docker container.");
-  console.error("Please ensure Docker Desktop is running and try again.");
-  console.error("Troubleshooting: see README.md for Docker setup guidance.");
+} catch {
+  console.error("\nFailed to start Docker container. Ensure Docker Desktop is running.");
   process.exit(1);
 }
 
-// Helper to run npm/npx cross-platform
 const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
 const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
 
-// 3. Wait for PostgreSQL to become ready
-console.log("\nWaiting for database to be ready...");
-let dbReady = false;
+console.log("\nWaiting for PostgreSQL to accept connections...");
 for (let i = 0; i < 30; i++) {
   try {
     const res = spawnSync("docker", ["compose", "exec", "-T", "db", "pg_isready", "-U", "kivi", "-d", "kivi"], {
       cwd: rootDir,
       encoding: "utf8",
     });
-    if (res.status === 0) {
-      dbReady = true;
-      break;
-    }
+    if (res.status === 0) break;
   } catch {}
   execSync(process.platform === "win32" ? "ping 127.0.0.1 -n 2 > nul" : "sleep 1", { shell: true });
 }
 
-if (!dbReady) {
-  console.warn("⚠️ Warning: Database health check did not respond within 30s. Continuing setup...");
-} else {
-  console.log("✓ Database is accepting connections.");
-}
-
-// 4. Run Prisma generate
 console.log("\nGenerating Prisma client...");
-try {
-  execSync(`${npxCmd} prisma generate`, { stdio: "inherit", cwd: rootDir });
-  console.log("✓ Prisma client generated.");
-} catch (err) {
-  console.error("❌ Failed to generate Prisma client.");
-  process.exit(1);
-}
+execSync(`${npxCmd} prisma generate`, { stdio: "inherit", cwd: rootDir });
 
-// 5. Run db:setup (migrate, jobs queue, seed)
-console.log("\nRunning database migrations, queue setup, and demo seed...");
-try {
-  execSync(`${npmCmd} run db:setup`, { stdio: "inherit", cwd: rootDir });
-  console.log("✓ Database setup completed successfully.");
-} catch (err) {
-  console.error("❌ Failed to set up database.");
-  console.error("Troubleshooting: Check if host port matches between .env and docker-compose.yml.");
-  process.exit(1);
-}
+console.log("\nRunning migrations, job queue setup, and initial Super Admin seed...");
+execSync(`${npmCmd} run db:setup`, { stdio: "inherit", cwd: rootDir });
 
-// 6. Print next steps
 console.log("\n=======================================================");
-console.log("🎉 Setup complete! You're ready to run Kivi Health.");
-console.log("=======================================================");
-console.log("\nNext steps to start the application:\n");
-console.log("  1. In your first terminal (Next.js web app):");
-console.log("     npm run dev");
-console.log("     Open: http://localhost:3000\n");
-console.log("  2. In a second terminal (pg-boss background worker):");
-console.log("     npm run worker\n");
-console.log("  3. Demo credentials (when DEMO_MODE=true):");
-console.log("     Password for all seeded accounts: Demo-Passw0rd-2026");
-console.log("     Try signing in as Super Admin, Support Agent, Clinic Owner,");
-console.log("     Clinic Manager, or Front Desk at http://localhost:3000/login\n");
+console.log("Setup complete.");
+console.log("Next steps:");
+console.log("  1. Start the web server:  npm run dev");
+console.log("  2. Start the job worker:  npm run worker");
+console.log("  3. Sign in to Admin at:   http://localhost:3000/admin/login");
 console.log("=======================================================\n");

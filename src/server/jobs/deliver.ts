@@ -1,24 +1,55 @@
 import { format } from "date-fns";
 import type { Clinic } from "@/types";
-import { smsSegments } from "@/lib/notify";
 import { fromWall, nowInZone, toWall } from "@/lib/time";
 import { prisma, withPlatform, withTenant, type Tx } from "../db";
 import { emailAdapter, escapeHtml } from "../messaging/email";
-import { smsAdapter } from "../messaging/sms";
 import { log } from "../log";
 import { dbToWall } from "../mappers";
 import { loadClinic } from "../services/clinic";
 import { purgeExpiredHolds } from "../services/booking";
 import { purgeDeletedClinics, purgeExpiredPatientData } from "./retention";
 
-/**
- * Delivery of queued messages (worker side). Each delivery-log row is claimed atomically (queued/scheduled -> sending)
- * so a pg-boss retry and the safety sweep can never send one message twice.
- */
 const STALE_EVENTS = new Set(["reminder_24h", "reminder_2h", "confirmation_request"]);
 
 export type DeliveryOutcome = "sent" | "delivered" | "failed" | "skipped" | "not_due" | "already_handled";
 
+/** Deliver a platform EmailLog row (SMTP or console fallback). */
+export async function deliverEmailLog(emailLogId: string, now = new Date()): Promise<"sent" | "failed" | "already_handled"> {
+  const claimed = await withPlatform(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      UPDATE email_logs SET status = 'sending', attempts = attempts + 1
+      WHERE id = ${emailLogId} AND status IN ('queued', 'failed')
+      RETURNING id`;
+    return rows.length > 0;
+  });
+  if (!claimed) return "already_handled";
+
+  const row = await withPlatform((tx) => tx.emailLog.findUniqueOrThrow({ where: { id: emailLogId } }));
+  try {
+    const adapter = emailAdapter();
+    const res = await adapter.send({
+      to: row.to,
+      subject: row.subject,
+      text: row.textBody,
+      html: row.htmlBody || textToHtml(row.textBody),
+      id: row.id,
+    });
+    await withPlatform((tx) =>
+      tx.emailLog.update({
+        where: { id: emailLogId },
+        data: { status: "sent", sentAt: now, provider: adapter.name, providerMessageId: res.providerMessageId, error: null },
+      }),
+    );
+    return "sent";
+  } catch (e) {
+    const error = e instanceof Error ? e.message.slice(0, 500) : "Email send failed";
+    await withPlatform((tx) => tx.emailLog.update({ where: { id: emailLogId }, data: { status: "failed", error } }));
+    log.warn("Platform email delivery failed", { emailLogId, error });
+    return "failed";
+  }
+}
+
+/** Email-only clinic message delivery. */
 export async function deliverMessage(messageId: string, now = new Date()): Promise<DeliveryOutcome> {
   const claimed = await withPlatform(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -32,8 +63,12 @@ export async function deliverMessage(messageId: string, now = new Date()): Promi
     if (row && (row.status === "queued" || row.status === "scheduled") && row.scheduledFor && row.scheduledFor > now) return "not_due";
     return "already_handled";
   }
-  const msg = await withPlatform((tx) => tx.messageLog.findUniqueOrThrow({ where: { id: messageId }, include: { appointment: { select: { status: true, version: true } }, clinic: { select: { name: true, phone: true } } } }));
-  // Reminders and confirmation prompts for appointments that were moved or ended are skipped.
+  const msg = await withPlatform((tx) =>
+    tx.messageLog.findUniqueOrThrow({
+      where: { id: messageId },
+      include: { appointment: { select: { status: true, version: true } }, clinic: { select: { name: true, phone: true } } },
+    }),
+  );
   if (STALE_EVENTS.has(msg.event) && msg.appointment && !["unconfirmed", "confirmed"].includes(msg.appointment.status)) {
     await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "skipped", error: `Appointment is ${msg.appointment!.status}` } }));
     return "skipped";
@@ -42,33 +77,20 @@ export async function deliverMessage(messageId: string, now = new Date()): Promi
     await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "skipped", error: "Already confirmed" } }));
     return "skipped";
   }
+  if (msg.channel !== "email") {
+    await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "skipped", error: "SMS/WhatsApp not enabled in this phase" } }));
+    return "skipped";
+  }
   try {
-    let providerMessageId: string;
-    let provider: string;
-    let status: "sent" | "delivered";
-    if (msg.channel === "email") {
-      const a = emailAdapter();
-      const r = await a.send({ to: msg.to, subject: msg.subject ?? msg.clinic.name, text: msg.body, html: textToHtml(msg.body), id: msg.id });
-      providerMessageId = r.providerMessageId;
-      provider = a.name;
-      status = "sent";
-    } else {
-      const a = smsAdapter();
-      const r = await a.send({ to: msg.to, body: msg.body, id: msg.id });
-      providerMessageId = r.providerMessageId;
-      provider = a.name;
-      status = a.name === "mock" ? "delivered" : "sent";
-    }
+    const a = emailAdapter();
+    const r = await a.send({ to: msg.to, subject: msg.subject ?? msg.clinic.name, text: msg.body, html: textToHtml(msg.body), id: msg.id });
     await withPlatform(async (tx) => {
-      await tx.messageLog.update({ where: { id: messageId }, data: { status, sentAt: now, provider, providerMessageId, error: null } });
+      await tx.messageLog.update({ where: { id: messageId }, data: { status: "sent", sentAt: now, provider: a.name, providerMessageId: r.providerMessageId, error: null } });
       if (msg.direction === "outbound") {
-        await tx.clinic.update({
-          where: { id: msg.clinicId },
-          data: msg.channel === "sms" ? { smsCreditsUsed: { increment: smsSegments(msg.body).segments } } : { emailsSent: { increment: 1 } },
-        });
+        await tx.clinic.update({ where: { id: msg.clinicId }, data: { emailsSent: { increment: 1 } } });
       }
     });
-    return status;
+    return "sent";
   } catch (e) {
     const error = e instanceof Error ? e.message.slice(0, 500) : "Send failed";
     await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "failed", error } }));
@@ -83,10 +105,21 @@ export function textToHtml(text: string): string {
     .replace(/\n/g, "<br>")}</div>`;
 }
 
-/**
- * Safety net: deliver every due row that has no pg-boss job (queue down when it was created, or the job was lost),
- * plus rows stuck in `sending` for more than 10 minutes. Runs from the worker tick and from tests.
- */
+export async function sweepDueEmails(now = new Date(), limit = 100): Promise<{ sent: number; failed: number }> {
+  await withPlatform((tx) => tx.$executeRaw`UPDATE email_logs SET status = 'queued' WHERE status = 'sending' AND created_at < ${new Date(now.getTime() - 10 * 60_000)}`);
+  const due = await withPlatform((tx) =>
+    tx.emailLog.findMany({ where: { status: "queued" }, select: { id: true }, orderBy: { createdAt: "asc" }, take: limit }),
+  );
+  let sent = 0;
+  let failed = 0;
+  for (const row of due) {
+    const r = await deliverEmailLog(row.id, now);
+    if (r === "sent") sent++;
+    else if (r === "failed") failed++;
+  }
+  return { sent, failed };
+}
+
 export async function sweepDueMessages(now = new Date(), limit = 200): Promise<{ delivered: number; failed: number; skipped: number }> {
   const tally = { delivered: 0, failed: 0, skipped: 0 };
   await withPlatform((tx) => tx.$executeRaw`UPDATE message_logs SET status = 'queued' WHERE status = 'sending' AND created_at < ${new Date(now.getTime() - 10 * 60_000)}`);
@@ -107,7 +140,6 @@ export async function sweepDueMessages(now = new Date(), limit = 200): Promise<{
   return tally;
 }
 
-/** Daily summary of tomorrow's schedule to the clinic (section 7), sent once per clinic-local day at 17:00. */
 export async function sendDailySummaries(now = new Date()): Promise<number> {
   const clinics = await withPlatform((tx) => tx.clinic.findMany({ where: { deletedAt: null, status: { in: ["active", "trial"] } }, select: { id: true, timeZone: true, settings: true } }));
   let sent = 0;
@@ -139,15 +171,32 @@ export async function sendDailySummaries(now = new Date()): Promise<number> {
   return sent;
 }
 
-/** Everything the hourly tick does. Exported so tests can run it without pg-boss. */
+export async function recordJobRun(jobName: string, schedule: string, status: "success" | "failed", result: string) {
+  await withPlatform((tx) =>
+    tx.jobRun.upsert({
+      where: { jobName },
+      create: { jobName, schedule, lastRunAt: new Date(), lastStatus: status, lastResult: result.slice(0, 500) },
+      update: { schedule, lastRunAt: new Date(), lastStatus: status, lastResult: result.slice(0, 500) },
+    }),
+  ).catch(() => undefined);
+}
+
 export async function hourlyTick(now = new Date()) {
-  const holds = await withPlatform((tx) => purgeExpiredHolds(tx, now));
-  const summaries = await sendDailySummaries(now);
-  await expireRateLimits(now);
-  const retention = await purgeExpiredPatientData(now);
-  const deletedClinics = await purgeDeletedClinics(now);
-  const swept = await sweepDueMessages(now);
-  return { holds, summaries, retention, deletedClinics, swept };
+  try {
+    const holds = await withPlatform((tx) => purgeExpiredHolds(tx, now));
+    const summaries = await sendDailySummaries(now);
+    await expireRateLimits(now);
+    const retention = await purgeExpiredPatientData(now);
+    const deletedClinics = await purgeDeletedClinics(now);
+    const platformEmails = await sweepDueEmails(now);
+    const swept = await sweepDueMessages(now);
+    const summary = { holds, summaries, retention, deletedClinics, platformEmails, swept };
+    await recordJobRun("hourly-tick", "5 * * * * UTC", "success", JSON.stringify(summary));
+    return summary;
+  } catch (e) {
+    await recordJobRun("hourly-tick", "5 * * * * UTC", "failed", e instanceof Error ? e.message : String(e));
+    throw e;
+  }
 }
 
 async function expireRateLimits(now: Date) {

@@ -3,8 +3,7 @@
 import { useState } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { format } from "date-fns";
-import { AlertTriangle, CheckCircle2, Info, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
+import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { Clinic, ClinicInsurance, FlowConfig, FormField, PatientType, Reason, StepConfig } from "@/types";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -74,9 +73,6 @@ export function DetailsStep(p: DetailsStepProps) {
   const errors = form.formState.errors;
   const err = (k: string) => (errors[k]?.message as string | undefined) ?? undefined;
   const [files, setFiles] = useState<FileMap>(p.files);
-  const [otpSent, setOtpSent] = useState<string | null>(null);
-  const [otpInput, setOtpInput] = useState("");
-  const [otpError, setOtpError] = useState<string | null>(null);
 
   const sections = visibleSections(values, ctx);
   const set = (k: string, v: string | boolean) => {
@@ -110,11 +106,6 @@ export function DetailsStep(p: DetailsStepProps) {
 
   const submit = form.handleSubmit(
     (v) => {
-      if (p.otpOn && !p.otpVerified) {
-        setOtpError("Please verify your mobile number to continue.");
-        document.getElementById("otp-code")?.focus();
-        return;
-      }
       p.onSubmit(v, files);
     },
     (errs) => {
@@ -125,18 +116,6 @@ export function DetailsStep(p: DetailsStepProps) {
   );
 
   const errorCount = Object.keys(errors).length;
-  const sendOtp = () => {
-    const phoneId = p.flow.fields.find((f) => f.builtIn === "phone")?.id ?? "f_phone";
-    const phone = String(values[phoneId] ?? "");
-    if (!phone) {
-      setOtpError("Enter your mobile number first.");
-      return;
-    }
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setOtpSent(code);
-    setOtpError(null);
-    toast.info(`Demo verification code: ${code}`, { description: "Prototype: no text is actually sent." });
-  };
 
   return (
     <form onSubmit={submit} noValidate className="grid gap-5">
@@ -244,46 +223,13 @@ export function DetailsStep(p: DetailsStepProps) {
       <div className="flex items-start gap-3 rounded-lg border bg-white p-4">
         <Checkbox id={`w-${K.smsConsent}`} checked={!!values[K.smsConsent]} onCheckedChange={(c) => set(K.smsConsent, c === true)} className="mt-0.5" />
         <label htmlFor={`w-${K.smsConsent}`} className="text-sm leading-snug">
-          {p.flow.messages.consentText}{" "}
+          I agree to receive email notifications regarding this appointment and accept the{" "}
           <span className="text-muted-foreground">
-            See our <LegalLink kind="terms" clinic={p.clinic} url={p.flow.messages.termsUrl}>Terms</LegalLink> and{" "}
+            <LegalLink kind="terms" clinic={p.clinic} url={p.flow.messages.termsUrl}>Terms</LegalLink> and{" "}
             <LegalLink kind="privacy" clinic={p.clinic} url={p.flow.messages.privacyUrl}>Privacy Policy</LegalLink>.
           </span>
         </label>
       </div>
-
-      {p.otpOn && (
-        <Section title="Verify your mobile number" subtitle="We'll text you a 6-digit code (demo: shown on screen).">
-          {p.otpVerified ? (
-            <p className="flex items-center gap-2 text-sm font-medium text-green-800"><ShieldCheck className="h-4 w-4" aria-hidden /> Mobile number verified</p>
-          ) : (
-            <div className="flex flex-wrap items-end gap-2">
-              <BrandButton type="button" variant="secondary" size="sm" onClick={sendOtp}>{otpSent ? "Resend code" : "Send code"}</BrandButton>
-              {otpSent && (
-                <>
-                  <div className="grid gap-1">
-                    <label htmlFor="otp-code" className="text-sm font-medium">Code</label>
-                    <Input id="otp-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="h-9 w-32" value={otpInput} onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ""))} aria-describedby={otpError ? "otp-err" : undefined} />
-                  </div>
-                  <BrandButton
-                    type="button"
-                    size="sm"
-                    onClick={() => {
-                      if (otpInput === otpSent) {
-                        p.setOtpVerified(true);
-                        setOtpError(null);
-                      } else setOtpError("That code doesn't match. Try again.");
-                    }}
-                  >
-                    Verify
-                  </BrandButton>
-                </>
-              )}
-              {otpError && <p id="otp-err" role="alert" className="w-full text-xs font-medium text-destructive">{otpError}</p>}
-            </div>
-          )}
-        </Section>
-      )}
 
       <div className="flex justify-end">
         <BrandButton type="submit" size="lg" className={cn("w-full", !mobile && "sm:w-auto")}>{p.step.buttonText || "Continue"}</BrandButton>
