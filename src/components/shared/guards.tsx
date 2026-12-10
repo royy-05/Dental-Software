@@ -11,15 +11,17 @@ import { Button } from "@/components/ui/button";
 export { useCan, useFeature };
 
 export function NoAccess({ title = "You don't have access to this page", body }: { title?: string; body?: string }) {
+  const me = useMe().data;
+  const href = me?.platformRole ? "/admin" : "/";
   return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
       <div className="rounded-full bg-muted p-3">
         <Lock className="h-6 w-6 text-muted-foreground" aria-hidden />
       </div>
       <h1 className="text-lg font-semibold">{title}</h1>
-      <p className="text-sm text-muted-foreground">{body ?? "Your role doesn't include this module. Ask your clinic owner for access."}</p>
+      <p className="text-sm text-muted-foreground">{body ?? "Your account role does not include this module."}</p>
       <Button asChild variant="outline">
-        <Link href="/clinic">Back to Home</Link>
+        <Link href={href}>{me?.platformRole ? "Back to Admin" : "Back to Home"}</Link>
       </Button>
     </div>
   );

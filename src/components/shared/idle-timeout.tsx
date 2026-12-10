@@ -6,9 +6,8 @@ import { signOut } from "next-auth/react";
 import { IDLE_TIMEOUT_MS } from "@/server/auth/session-constants";
 
 /**
- * Client side of the 30-minute idle timeout (section 8). The server revokes an unused session after 30 minutes;
- * this mirrors it in the browser so a screen left open does not keep showing patient data. Any user activity
- * (pointer, keyboard, scroll, visibility) resets the timer; background polls do not count.
+ * Client side of the idle timeout. Mirrors the server idle check so an open browser
+ * signs out cleanly and redirects to /admin/login.
  */
 export function IdleTimeout() {
   const qc = useQueryClient();
@@ -16,7 +15,7 @@ export function IdleTimeout() {
   useEffect(() => {
     const expire = async () => {
       qc.clear();
-      await signOut({ redirectTo: `/login?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}` });
+      await signOut({ redirectTo: `/admin/login?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}` });
     };
     const reset = () => {
       if (timer.current) clearTimeout(timer.current);

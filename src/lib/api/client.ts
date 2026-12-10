@@ -42,12 +42,22 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
     const e = new ApiClientError(res.status, err?.code ?? "http_error", err?.message ?? `Request failed (${res.status})`, err?.details);
-    if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+    if (
+      res.status === 401 &&
+      typeof window !== "undefined" &&
+      !window.location.pathname.startsWith("/admin/login") &&
+      !window.location.pathname.startsWith("/login")
+    ) {
       const next = encodeURIComponent(window.location.pathname + window.location.search);
-      window.location.assign(`/login?reason=${e.code === "session_expired" ? "expired" : "signin"}&next=${next}`);
+      window.location.assign(`/admin/login?reason=${e.code === "session_expired" ? "expired" : "signin"}&next=${next}`);
     }
-    if (res.status === 403 && e.code === "two_factor_setup_required" && typeof window !== "undefined" && !window.location.pathname.startsWith("/account")) {
-      window.location.assign("/account/security?setup=1");
+    if (
+      res.status === 403 &&
+      e.code === "two_factor_setup_required" &&
+      typeof window !== "undefined" &&
+      !window.location.pathname.startsWith("/admin/login")
+    ) {
+      window.location.assign("/admin/login?setup=2fa");
     }
     throw e;
   }

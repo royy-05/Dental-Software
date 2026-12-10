@@ -3,10 +3,11 @@
 import { useEffect, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Clinic, FeatureKey, Plan, Role, User } from "@/types";
+import type { Clinic, FeatureKey, Plan, PlatformRole, Role, User } from "@/types";
 import { can, type Permission } from "@/lib/permissions";
 import { useUi } from "@/store/ui";
-import { api, errorMessage } from "./client";
+import { promptReauth } from "@/components/shared/reauth-dialog";
+import { api, ApiClientError, errorMessage } from "./client";
 
 // ---------- types returned by the API ----------
 
@@ -21,9 +22,10 @@ export interface MeClinic {
 }
 export interface Me {
   user: User;
-  platformRole: "super_admin" | "support_agent" | null;
+  platformRole: PlatformRole | null;
   impersonation: { clinicId: string; reason: string; startedAt: string } | null;
   needsTwoFactorSetup: boolean;
+  reauthRequired: boolean;
   clinics: MeClinic[];
   platformPermissions: Permission[];
 }
@@ -95,6 +97,11 @@ export function useCan() {
   return (p: Permission) => can(role, p);
 }
 
+export function usePlatformCan() {
+  const role = usePlatformRole();
+  return (p: Permission) => can(role, p);
+}
+
 // ---------- current clinic ----------
 
 export function useClinicBundle(clinicIdOverride?: string) {
@@ -127,12 +134,25 @@ export interface MutationOpts<TVars, TResult> {
   errorToast?: boolean;
 }
 
-/** useMutation with toasts and cache invalidation. */
+/** useMutation with automatic 10-min re-auth recovery, toasts and cache invalidation. */
 export function useApiMutation<TVars = void, TResult = unknown>(fn: (v: TVars) => Promise<TResult>, opts: MutationOpts<TVars, TResult> = {}) {
   const qc = useQueryClient();
   const clinicId = useClinicId();
   return useMutation({
-    mutationFn: fn,
+    mutationFn: async (v: TVars) => {
+      try {
+        return await fn(v);
+      } catch (err) {
+        if (err instanceof ApiClientError && err.code === "reauth_required") {
+          const verified = await promptReauth();
+          if (verified) {
+            return await fn(v);
+          }
+          throw new Error("Identity confirmation cancelled.");
+        }
+        throw err;
+      }
+    },
     onSuccess: async (r, v) => {
       const keys = opts.invalidate ?? [qk.clinic(clinicId)];
       await Promise.all(keys.map((k) => qc.invalidateQueries({ queryKey: k })));
