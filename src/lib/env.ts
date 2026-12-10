@@ -15,12 +15,12 @@ const envSchema = z
     // Database connections
     DATABASE_URL: z
       .string({
-        required_error: "DATABASE_URL is required. Set it to the runtime connection (kivi_app role). Example: postgresql://kivi_app:kivi_app_local_only@localhost:5432/kivi",
+        message: "DATABASE_URL is required. Set it to the runtime connection (kivi_app role). Example: postgresql://kivi_app:kivi_app_local_only@localhost:5432/kivi",
       })
       .min(1, "DATABASE_URL cannot be empty."),
     DIRECT_DATABASE_URL: z
       .string({
-        required_error: "DIRECT_DATABASE_URL is required. Set it to the migration/owner connection (kivi role). Example: postgresql://kivi:kivi_local_only@localhost:5432/kivi",
+        message: "DIRECT_DATABASE_URL is required. Set it to the migration/owner connection (kivi role). Example: postgresql://kivi:kivi_local_only@localhost:5432/kivi",
       })
       .min(1, "DIRECT_DATABASE_URL cannot be empty."),
     TEST_DATABASE_URL: z.string().optional(),
@@ -29,13 +29,13 @@ const envSchema = z
     // Secrets & Cryptography
     AUTH_SECRET: z
       .string({
-        required_error: "AUTH_SECRET is required. Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
+        message: "AUTH_SECRET is required. Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
       })
       .min(16, "AUTH_SECRET must be at least 16 characters (recommended 32 bytes base64)."),
     AUTH_TRUST_HOST: z.string().optional().default("true"),
     APP_ENCRYPTION_KEY: z
       .string({
-        required_error: "APP_ENCRYPTION_KEY is required. Generate a 32-byte base64 string with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
+        message: "APP_ENCRYPTION_KEY is required. Generate a 32-byte base64 string with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
       })
       .refine(
         (val) => {
@@ -51,7 +51,7 @@ const envSchema = z
       ),
     LINK_SIGNING_SECRET: z
       .string({
-        required_error: "LINK_SIGNING_SECRET is required. Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
+        message: "LINK_SIGNING_SECRET is required. Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
       })
       .min(16, "LINK_SIGNING_SECRET must be at least 16 characters."),
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { can, isPlatformRole, impersonationRole, PERMISSIONS, type Permission } from "./permissions";
+import { can, isPlatformRole, impersonationRole, PERMISSIONS } from "./permissions";
 import type { Role } from "@/types";
 
 describe("Permissions Matrix (Section 2)", () => {

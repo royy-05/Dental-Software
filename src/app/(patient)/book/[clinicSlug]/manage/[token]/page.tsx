@@ -130,7 +130,7 @@ export default function ManagePage({ params }: { params: Promise<{ clinicSlug: s
     return (
       <main id="main" className="mx-auto max-w-md px-4 py-20 text-center">
         <h1 className="text-xl font-semibold">Appointment not found</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{view.error instanceof Error ? view.error.message : "This link may have expired. Please contact the clinic."}</p>
+        <p className="mt-2 text-sm text-muted-foreground">This link may have expired. Please contact the clinic.</p>
       </main>
     );
 
