@@ -60,6 +60,7 @@ jobs:
     timeout-minutes: 30
     env:
       NODE_ENV: production
+      DEMO_MODE: "false"
     services:
       postgres:
         image: postgres:16-alpine
