@@ -155,6 +155,7 @@ If you prefer running each step manually on Windows PowerShell:
 
 - `TRUST_PROXY` (`"false"` default): Leave `"false"` locally or when exposed directly so spoofed `X-Forwarded-For` headers are ignored. Set `"true"` only behind a reverse proxy that appends the peer IP.
 - `TRUST_PROXY_HOPS` (`"1"` default): Number of trusted proxy hops counted from the right of `X-Forwarded-For` (preventing client-supplied leftmost spoofing).
+- `EMBED_ALLOWED_ORIGINS` (`""` default): Comma- or space-separated external origins allowed to frame `/book/*` (`frame-ancestors` in CSP) and submit embedded public booking requests. Defaults to same-origin (`'self'`) only.
 
 ## Stack
 
