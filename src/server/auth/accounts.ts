@@ -306,7 +306,7 @@ export async function requestPasswordReset(email: string, ip: string, opts: { ac
       template: {
         key: "password_reset",
         recipientName: user.name,
-        resetUrl: `${baseAppUrl()}/reset-password/${token}`,
+        resetUrl: `${baseAppUrl()}/admin/reset-password/${token}`,
         expiresMinutes: 60,
       },
     });
