@@ -65,6 +65,57 @@ Errors use `{ error: { code, message, details? } }` (`400 validation_error | bad
 | GET, PATCH | `/api/admin/settings` | `system:read` / `system:write` | PATCH: Yes | Read or update platform settings (name, support email, timezone, idle timeout) |
 | POST | `/api/admin/system/test-email` | `system:write` | No | Enqueue a diagnostic email via pg-boss |
 
-## Feature-Gated Routes (404 Until Next Phases)
+## Clinic Dashboard API Routes (`/api/clinics/:clinicId/*`)
 
-`/api/clinics/*` routes require `FEATURES.clinicPanel` (and `/api/public/*` routes require `FEATURES.patientWidget`) in `src/lib/features.ts`; both remain disabled (`false`) and return HTTP 404 in this phase.
+All `/api/clinics/:clinicId/*` endpoints require `FEATURES.clinicPanel=true`, active clinic membership (verified server-side against `clinicId`) or an active Super Admin/Support Agent impersonation session. All mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) are blocked with `403` during read-only impersonation.
+
+| Method | Path | Permission | Re-auth | Summary |
+| --- | --- | --- | --- | --- |
+| GET | `/api/clinics/:clinicId` | `appointments:view` | No | Clinic bundle, plan limits & feature flags |
+| GET | `/api/clinics/:clinicId/overview` | `clinic:home` | No | Today/7-day counts, pending approvals, cancellations & 6-step setup checklist |
+| GET, POST | `/api/clinics/:clinicId/appointments` | `appointments:view` / `appointments:manage` | No | Filtered list (date range, status, provider, location, reason, search); manual booking |
+| GET | `/api/clinics/:clinicId/appointments/export` | `appointments:export` | No | CSV export of filtered appointments (with optional Hide PHI masking) |
+| GET | `/api/clinics/:clinicId/appointments/:id` | `patients:view` | No | Appointment detail drawer (`phi_access` audited) |
+| POST | `/api/clinics/:clinicId/appointments/:id/status` | `appointments:manage` | No | Confirm, complete, mark no-show or cancel (with reason) & email patient |
+| POST | `/api/clinics/:clinicId/appointments/:id/reschedule` | `appointments:manage` | No | Transactional reschedule with advisory lock & patient email |
+| POST | `/api/clinics/:clinicId/appointments/:id/notes` | `appointments:manage` | No | Append internal staff note |
+| GET | `/api/clinics/:clinicId/slots` | `appointments:view` | No | Staff-override available slots for booking or rescheduling |
+| GET, POST | `/api/clinics/:clinicId/patients` | `patients:view` / `patients:edit` | No | Search patient records; create patient (duplicate detection with override flag) |
+| GET, PATCH, DELETE | `/api/clinics/:clinicId/patients/:id` | `patients:view` / `patients:edit` / `patients:delete` | No | Patient profile + visit history, update info, soft delete |
+| GET | `/api/clinics/:clinicId/patients/export` | `patients:export` | No | CSV export of clinic patients (audited) |
+| GET, POST | `/api/clinics/:clinicId/locations` | `locations:manage` | No | List or add clinic branch locations |
+| PATCH, DELETE | `/api/clinics/:clinicId/locations/:id` | `locations:manage` | No | Update or remove location |
+| GET, POST | `/api/clinics/:clinicId/providers` | `appointments:view` / `providers:manage` | No | List or create providers |
+| PATCH, DELETE | `/api/clinics/:clinicId/providers/:id` | `providers:manage` | No | Update provider (locations, reasons, profile, photo URL) or delete |
+| PUT | `/api/clinics/:clinicId/providers/reorder` | `providers:manage` | No | Persist drag-and-drop provider order |
+| GET | `/api/clinics/:clinicId/schedule` | `schedule:manage` | No | Providers, multi-range weekly hours, breaks, overrides, holidays, defaults |
+| PUT | `/api/clinics/:clinicId/schedule/provider` | `schedule:manage` | No | Save multi-range weekly hours per provider & location, breaks & time off |
+| POST, DELETE | `/api/clinics/:clinicId/schedule/overrides` | `schedule:manage` | No | Add or delete date-specific overrides |
+| POST, DELETE | `/api/clinics/:clinicId/schedule/holidays` | `schedule:manage` | No | Add or remove clinic holidays |
+| PUT | `/api/clinics/:clinicId/schedule/rules` | `schedule:manage` | No | Save clinic slot interval & appointment buffer minutes |
+| GET | `/api/clinics/:clinicId/schedule/preview` | `schedule:manage` | No | DST-safe live slot preview for chosen date, location, provider & reason |
+| GET, POST | `/api/clinics/:clinicId/reasons` | `appointments:view` / `reasons:manage` | No | List or create visit reasons |
+| PATCH, DELETE | `/api/clinics/:clinicId/reasons/:id` | `reasons:manage` | No | Update reason (including optional price) or delete |
+| PUT | `/api/clinics/:clinicId/reasons/reorder` | `reasons:manage` | No | Persist drag-and-drop visit reason order |
+| GET, POST | `/api/clinics/:clinicId/reasons/import-library` | `reasons:manage` | No | Browse or import visit reasons from platform `LibraryReason` |
+| GET, POST, PATCH | `/api/clinics/:clinicId/insurances` | `insurances:manage` | No | Carriers & self-pay toggle |
+| PATCH, DELETE | `/api/clinics/:clinicId/insurances/:id` | `insurances:manage` | No | Set network status or remove carrier |
+| GET, PUT | `/api/clinics/:clinicId/widget` | `settings:manage` | No | Branding, booking rules, policy text & preview embed tag |
+| GET | `/api/clinics/:clinicId/templates` | `templates:manage` | No | Clinic email templates (confirmation, pending, reschedule, cancel, reminder) |
+| PATCH, POST | `/api/clinics/:clinicId/templates/:id` (+ `/reset`, `/test`) | `templates:manage` | No | Override template, reset to default, or send test email to self |
+| GET | `/api/clinics/:clinicId/analytics` | `reports:view` | No | Date-filtered booking telemetry, Recharts series & CSV export |
+| GET, POST | `/api/clinics/:clinicId/users` | `users:manage` | No | Clinic team members + pending invites; send 7-day invite |
+| PATCH | `/api/clinics/:clinicId/users/:userId` | `users:manage` | No | Change member role or activate/deactivate (protects last active owner) |
+| POST | `/api/clinics/:clinicId/users/:userId/reset-2fa` | `users:remove_owner` | Yes | Owner-only reset of team member TOTP 2FA |
+| POST, DELETE | `/api/clinics/:clinicId/invites/:inviteId` | `users:manage` | No | Resend or revoke a pending clinic invitation |
+| PATCH | `/api/clinics/:clinicId/profile` | `settings:manage` | No | Update clinic profile (name, contact, currency, timezone, language) |
+| PATCH | `/api/clinics/:clinicId/slug` | `settings:slug` | Yes | Owner-only clinic URL slug update + `ClinicSlugHistory` redirect |
+| GET | `/api/clinics/:clinicId/billing` | `billing:view` | No | Owner-only read-only view of assigned plan & platform invoices |
+| GET | `/api/clinics/:clinicId/audit` | `audit:read` | No | Filterable, paginated clinic audit log & CSV export |
+| POST | `/api/clinics/:clinicId/delete-request` | `settings:delete_request` | Yes | Owner-only deletion request opening a high-priority platform support ticket |
+| GET, POST | `/api/clinics/:clinicId/tickets` | `support:raise` | No | Clinic support tickets (excludes internal admin notes) & raise new ticket |
+| POST | `/api/clinics/:clinicId/tickets/:id/messages` | `support:raise` | No | Reply to support ticket thread |
+
+## Feature-Gated Public Widget Routes (404 Until Next Phase)
+
+`/api/public/*` routes, `/book/*` pages, and `/embed-demo` require `FEATURES.patientWidget=true` (and `FEATURES.embedDemo=true`) in `src/lib/features.ts`; they remain disabled (`false`) and return HTTP 404 until the patient widget phase.

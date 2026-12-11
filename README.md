@@ -144,8 +144,16 @@ npm run db:reset
 - `/privacy`, `/terms` : Legal draft notices
 - `/admin/login`, `/admin/invite/[token]`, `/admin/forgot-password`, `/admin/reset-password/[token]` : Super Admin authentication & mandatory 2FA onboarding
 - `/admin/*` : 13-tab Super Admin Portal + `/admin/account` profile menu
-- `/clinic/login` : Displays "Clinic login opens soon"
-- `/clinic/*`, `/book/*`, `/embed-demo` : Feature-gated via `src/lib/features.ts` (return 404 until enabled in later phases)
+- `/clinic/login`, `/clinic/invite/[token]`, `/clinic/forgot-password`, `/clinic/reset-password/[token]` : Clinic staff authentication, invite activation & mandatory 2FA setup
+- `/clinic`, `/clinic/[slug]/*` : 14-tab Clinic Dashboard + `/clinic/[slug]/account` (requires active clinic membership or audited read-only impersonation)
+- `/book/*`, `/embed-demo`, `/api/public/*` : Patient booking widget and website embed routes remain feature-gated in `src/lib/features.ts` (return 404 until the widget phase)
+
+## Clinic Onboarding & Testing Flow (Console Email Driver)
+
+1. Register a clinic in `/admin/clinics` with an owner email address.
+2. Check the terminal running `npm run dev` or `npm run worker` for the **console email** containing the 7-day `/clinic/invite/<token>` link (when `SMTP_HOST` is blank).
+3. Open the invite link to set the clinic owner's name and password (min 12 chars), then complete mandatory TOTP 2FA setup and save your 10 single-use recovery codes.
+4. Once redirected into `/clinic/<slug>`, configure a Location, Providers, Weekly Schedule, Visit Reasons, invite team members, and manage manual appointments.
 
 ## Scripts
 
