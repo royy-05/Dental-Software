@@ -29,7 +29,12 @@ export async function slugTaken(tx: Tx, slug: string, exceptId?: string) {
     where: { OR: [{ slug }, { customSlug: slug }], NOT: exceptId ? { id: exceptId } : undefined },
     select: { id: true },
   });
-  return !!row;
+  if (row) return true;
+  const hist = await tx.clinicSlugHistory.findFirst({
+    where: { slug, NOT: exceptId ? { clinicId: exceptId } : undefined },
+    select: { id: true },
+  });
+  return !!hist;
 }
 
 export async function registerClinic(

@@ -15,7 +15,7 @@ import { fromWall, nowInZone } from "./time";
 
 export const BOOKING_BASE_URL = "https://book.kivihealth.example.com";
 
-export type NotifyEvent = "booked" | "cancelled" | "rescheduled" | "declined" | "confirmation_request" | "resend" | "reminders";
+export type NotifyEvent = "booked" | "confirmed" | "cancelled" | "rescheduled" | "declined" | "confirmation_request" | "resend" | "reminders";
 
 export interface NotifyContext {
   clinic: Clinic;
@@ -43,16 +43,28 @@ export function templateVars(
   reason: Reason | undefined,
   provider: Provider | undefined,
   baseUrl = BOOKING_BASE_URL,
+  locationName?: string,
 ): Record<string, string> {
   const start = fromWall(appt.start);
+  const patientName = `${appt.patient.firstName} ${appt.patient.lastName}`.trim();
+  const dateStr = format(start, "EEE, MMM d, yyyy");
+  const timeStr = format(start, "h:mm a");
+  const provName = provider?.displayName ?? "our team";
+  const link = manageLink(clinic, appt, baseUrl);
+  const loc = locationName || clinic.name;
   return {
-    patient_name: `${appt.patient.firstName} ${appt.patient.lastName}`.trim(),
+    patient_name: patientName,
     practice_name: clinic.name,
     rfv_name: reason?.name ?? "appointment",
-    apt_date: format(start, "EEE, MMM d"),
-    start_time: format(start, "h:mm a"),
-    provider_name: provider?.displayName ?? "our team",
-    reschedule_link: manageLink(clinic, appt, baseUrl),
+    apt_date: dateStr,
+    start_time: timeStr,
+    provider_name: provName,
+    reschedule_link: link,
+    date: dateStr,
+    time: timeStr,
+    provider: provName,
+    location: loc,
+    manage_link: link,
   };
 }
 
@@ -166,10 +178,18 @@ export function draftMessages(event: NotifyEvent, ctx: Omit<NotifyContext, "optO
   switch (event) {
     case "booked":
     case "resend": {
-      if (n.notifyPatientAfterBooking || event === "resend") toPatient(appt.patientType === "new" ? "booked_new" : "booked_returning");
+      if (n.notifyPatientAfterBooking || event === "resend") {
+        if (appt.status === "pending" || appt.status === "unconfirmed") {
+          toPatient("booking_request");
+        } else {
+          toPatient(appt.patientType === "new" ? "booked_new" : "booked_returning");
+        }
+      }
       if (event === "booked") {
         toClinic("new");
-        if (clinic.settings.confirmation.sendConfirmPrompt && appt.status === "unconfirmed") toPatient("confirmation_request");
+        if (clinic.settings.confirmation.sendConfirmPrompt && (appt.status === "unconfirmed" || appt.status === "pending")) {
+          toPatient("confirmation_request");
+        }
         if (n.remindersEnabled) {
           const start = fromWall(appt.start);
           toPatient("reminder_24h", new Date(start.getTime() - n.reminderFirstHours * 3600000));
@@ -178,6 +198,9 @@ export function draftMessages(event: NotifyEvent, ctx: Omit<NotifyContext, "optO
       }
       break;
     }
+    case "confirmed":
+      toPatient(appt.patientType === "new" ? "booked_new" : "booked_returning");
+      break;
     case "confirmation_request":
       toPatient("confirmation_request");
       break;

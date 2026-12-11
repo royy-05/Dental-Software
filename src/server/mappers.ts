@@ -25,6 +25,7 @@ import type {
   Holiday,
   Invoice,
   LegalTemplate,
+  ClinicLocation,
   MessageLog,
   MessageTemplate,
   Operatory,
@@ -34,6 +35,7 @@ import type {
   Reason,
   Referrer,
   Role,
+  ScheduleOverride,
   SlotHold,
   StarterTemplate,
   Ticket,
@@ -129,6 +131,9 @@ export function toClinic(c: ClinicRow): Clinic {
     phone: c.phone,
     email: c.email,
     address: c.address,
+    website: c.website || undefined,
+    defaultLanguage: c.defaultLanguage || "en",
+    logoUrl: c.logoUrl || undefined,
     description: c.description,
     branding: c.branding as unknown as Clinic["branding"],
     hours: c.hours as unknown as WeeklyHours,
@@ -166,6 +171,9 @@ export function clinicData(c: Clinic) {
     phone: c.phone,
     email: c.email,
     address: c.address,
+    website: c.website || undefined,
+    defaultLanguage: c.defaultLanguage || "en",
+    logoUrl: c.logoUrl || undefined,
     description: c.description,
     branding: json(c.branding),
     hours: json(c.hours),
@@ -209,14 +217,45 @@ export function toPlan(p: Db.Plan): Plan {
 
 // ---------- staff configuration ----------
 
+export function toLocation(l: Db.Location): ClinicLocation {
+  return {
+    id: l.id,
+    clinicId: l.clinicId,
+    name: l.name,
+    address: l.address,
+    city: l.city,
+    country: l.country,
+    mapLink: l.mapLink,
+    phone: l.phone,
+    email: l.email,
+    timeZone: l.timeZone,
+    active: l.active,
+    order: l.order,
+  };
+}
+
+export function toScheduleOverride(o: Db.ScheduleOverride): ScheduleOverride {
+  return {
+    id: o.id,
+    clinicId: o.clinicId,
+    providerId: opt(o.providerId),
+    locationId: opt(o.locationId),
+    date: dbToDay(o.date),
+    closed: o.closed,
+    ranges: (o.ranges as { start: string; end: string }[]) ?? [],
+    note: o.note,
+  };
+}
+
 export type ProviderRow = Db.Provider & {
   hours: Db.ProviderHours[];
   breaks: Db.ProviderBreak[];
   timeOff: Db.ProviderTimeOff[];
   operatories: Db.ProviderOperatory[];
+  locations?: Db.ProviderLocation[];
   reasons: Db.ReasonProvider[];
 };
-export const providerInclude = { hours: true, breaks: true, timeOff: true, operatories: true, reasons: true } as const;
+export const providerInclude = { hours: true, breaks: true, timeOff: true, operatories: true, locations: true, reasons: true } as const;
 
 export function toProvider(p: ProviderRow): Provider {
   const weeklyHours = {} as WeeklyHours;
@@ -226,13 +265,17 @@ export function toProvider(p: ProviderRow): Provider {
     id: p.id,
     clinicId: p.clinicId,
     displayName: p.displayName,
+    title: p.title || undefined,
+    specialty: p.specialty || undefined,
     externalId: p.externalId,
     photoUrl: opt(p.photoUrl),
     role: p.role as Provider["role"],
     bio: p.bio,
+    languages: p.languages ?? [],
     weeklyHours,
     breaks: p.breaks.map((b): Break => ({ id: b.id, weekday: b.weekday === null ? "all" : (b.weekday as Weekday), start: b.start, end: b.end, label: b.label })),
     timeOff: p.timeOff.map((t): TimeOff => ({ id: t.id, start: dbToDay(t.start), end: dbToDay(t.end), reason: t.reason })).sort((a, b) => a.start.localeCompare(b.start)),
+    locationIds: (p.locations ?? []).map((l) => l.locationId),
     operatoryIds: p.operatories.map((o) => o.operatoryId),
     reasonIds: p.reasons.map((r) => r.reasonId),
     showOnline: p.showOnline,
@@ -256,6 +299,7 @@ export function toReason(r: ReasonRow): Reason {
     providerIds: r.providers.map((p) => p.providerId),
     operatoryIds: r.operatories.map((o) => o.operatoryId),
     color: r.color,
+    price: r.price ?? null,
     estimatedValue: r.estimatedValue,
     visibility: r.visibility as Reason["visibility"],
     active: r.active,
@@ -339,6 +383,7 @@ export function toAppointment(a: AppointmentRow, token = ""): Appointment {
     end: dbToWall(a.end),
     reasonId: a.reasonId,
     providerId: a.providerId,
+    locationId: opt(a.locationId),
     operatoryId: opt(a.operatoryId),
     patientType: a.patientType as Appointment["patientType"],
     patient: { firstName: a.patient.firstName, lastName: a.patient.lastName, dob: a.patient.dob, phone: a.patient.phone, email: a.patient.email, message: opt(a.message) },
@@ -354,6 +399,7 @@ export function toAppointment(a: AppointmentRow, token = ""): Appointment {
     fbclid: opt(a.fbclid),
     status: a.status as Appointment["status"],
     declineReason: opt(a.declineReason),
+    cancelReason: opt(a.cancelReason),
     statusHistory: (a.statusHistory ?? []).map((h) => ({ status: h.status as Appointment["status"], at: h.at.toISOString(), by: h.by, note: opt(h.note) })),
     notes: (a.notes ?? []).map((n) => ({ id: n.id, at: n.at.toISOString(), by: n.by, text: n.text })),
     smsConsent: consent ? { given: consent.given, at: consent.at.toISOString(), termsVersion: consent.termsVersion, ip: opt(consent.ip) } : { given: false },

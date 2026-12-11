@@ -19,7 +19,7 @@ export const zPhone = z.string().trim().min(7).max(32).regex(/^[+\d\s().-]+$/, "
 
 export const zRole = z.enum(["super_admin", "support_agent", "clinic_owner", "clinic_manager", "front_desk"]);
 export const zClinicRole = z.enum(["clinic_owner", "clinic_manager", "front_desk"]);
-export const zStatus = z.enum(["unconfirmed", "confirmed", "complete", "cancelled", "no_show", "declined"]);
+export const zStatus = z.enum(["pending", "unconfirmed", "confirmed", "completed", "complete", "cancelled", "no_show", "declined"]);
 export const zSource = z.enum(["google_ads", "gbp", "rwg", "website", "custom", "direct", "staff"]);
 export const zReferrerSource = z.enum(["google_ads", "gbp", "rwg", "website", "custom"]);
 export const zFeatureKey = z.enum(["performance", "rwg", "payments", "otp", "file_uploads", "custom_domain"]);
@@ -197,6 +197,7 @@ export const zSessionId = z.string().regex(/^[\w-]{6,80}$/);
 export const zBookingBody = z.object({
   reasonId: zId,
   providerId: zId,
+  locationId: zId.optional(),
   start: zWall,
   patientType: zPatientType,
   patient: zPatientDetails,
@@ -218,19 +219,32 @@ export const zBookingBody = z.object({
 
 // ---------- clinic configuration ----------
 
+export const zLocationBody = z.object({
+  name: zName(120),
+  address: zText(300).default(""),
+  city: zText(120).default(""),
+  country: zText(80).default(""),
+  mapLink: zUrl.default(""),
+  phone: zText(40).default(""),
+  email: zEmail.or(z.literal("")).default(""),
+  timeZone: z.string().trim().min(3).max(60).default("Asia/Dubai"),
+  active: z.boolean().default(true),
+});
+
 export const zReasonBody = z.object({
   name: zName(120),
-  description: zText(300),
-  longDescription: zText(5000),
+  description: zText(300).default(""),
+  longDescription: zText(5000).default(""),
   duration: z.number().int().min(5).max(480),
-  patientType: z.enum(["new", "existing", "both"]),
-  providerIds: z.array(zId).max(100),
-  operatoryIds: z.array(zId).max(100),
-  color: zColor,
-  estimatedValue: z.number().int().min(0).max(1_000_000),
-  visibility: z.enum(["online", "staff_only"]),
-  active: z.boolean(),
-  questions: z.array(zFormField).max(30),
+  patientType: z.enum(["new", "existing", "both"]).default("both"),
+  providerIds: z.array(zId).max(100).default([]),
+  operatoryIds: z.array(zId).max(100).default([]),
+  color: zColor.default("#0D4F4B"),
+  price: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  estimatedValue: z.number().int().min(0).max(1_000_000).default(0),
+  visibility: z.enum(["online", "staff_only"]).default("online"),
+  active: z.boolean().default(true),
+  questions: z.array(zFormField).max(30).default([]),
   redirectUrl: zOptUrl,
   noticeOverrideHours: z.number().int().min(0).max(24 * 60).nullable().optional(),
 });
@@ -240,18 +254,22 @@ export const zTimeOff = z.object({ id: zId.optional(), start: zDay, end: zDay, r
 
 export const zProviderBody = z.object({
   displayName: zName(120),
-  externalId: zText(60),
-  photoUrl: z.string().max(220_000).optional().nullable(),
-  role: z.enum(["Doctor", "Hygienist", "Assistant"]),
-  bio: zText(2000),
-  weeklyHours: zWeeklyHours,
-  breaks: z.array(zBreak).max(30),
-  timeOff: z.array(zTimeOff).max(100),
-  operatoryIds: z.array(zId).max(100),
-  reasonIds: z.array(zId).max(200),
-  showOnline: z.boolean(),
-  active: z.boolean(),
-  color: zColor,
+  title: zText(120).default(""),
+  specialty: zText(120).default(""),
+  externalId: zText(60).default(""),
+  photoUrl: z.string().max(2048).optional().nullable(),
+  role: z.enum(["Doctor", "Hygienist", "Assistant"]).default("Doctor"),
+  bio: zText(2000).default(""),
+  languages: z.array(z.string().trim().max(40)).max(20).default([]),
+  weeklyHours: zWeeklyHours.optional(),
+  breaks: z.array(zBreak).max(30).default([]),
+  timeOff: z.array(zTimeOff).max(100).default([]),
+  locationIds: z.array(zId).max(100).default([]),
+  operatoryIds: z.array(zId).max(100).default([]),
+  reasonIds: z.array(zId).max(200).default([]),
+  showOnline: z.boolean().default(true),
+  active: z.boolean().default(true),
+  color: zColor.default("#0D4F4B"),
 });
 
 export const zOperatoryBody = z.object({ name: zName(80), active: z.boolean(), providerIds: z.array(zId).max(100), reasonIds: z.array(zId).max(200) });

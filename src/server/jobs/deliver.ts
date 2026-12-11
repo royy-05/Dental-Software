@@ -69,7 +69,7 @@ export async function deliverMessage(messageId: string, now = new Date()): Promi
       include: { appointment: { select: { status: true, version: true } }, clinic: { select: { name: true, phone: true } } },
     }),
   );
-  if (STALE_EVENTS.has(msg.event) && msg.appointment && !["unconfirmed", "confirmed"].includes(msg.appointment.status)) {
+  if (STALE_EVENTS.has(msg.event) && msg.appointment && !["pending", "unconfirmed", "confirmed"].includes(msg.appointment.status)) {
     await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "skipped", error: `Appointment is ${msg.appointment!.status}` } }));
     return "skipped";
   }

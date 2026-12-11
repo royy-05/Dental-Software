@@ -47,6 +47,7 @@ export interface ContextOptions {
   /** Wall-clock day range to load appointments and holds for (inclusive from, exclusive to). */
   from: Date;
   to: Date;
+  locationId?: string;
   sessionId?: string;
   providerId?: string;
   staffOverride?: boolean;
@@ -56,12 +57,14 @@ export interface ContextOptions {
 
 /** Load everything the slot engine needs for one reason, scoped by RLS to the clinic. */
 export async function loadSlotContext(tx: Tx, clinicId: string, reasonId: string, o: ContextOptions): Promise<LoadedContext | null> {
-  const [clinic, reasonRow, providerRows, operatoryRows, rules] = await Promise.all([
+  const [clinic, reasonRow, providerRows, operatoryRows, rules, multiHourRows, overrideRows] = await Promise.all([
     loadClinic(tx, clinicId),
     tx.reason.findUnique({ where: { id: reasonId }, include: reasonInclude }),
     tx.provider.findMany({ include: providerInclude, orderBy: { order: "asc" } }),
     tx.operatory.findMany({ include: operatoryInclude, orderBy: { order: "asc" } }),
     publishedFlow(tx, clinicId).then((f) => f?.rules ?? null),
+    tx.providerHours.findMany({ where: { enabled: true } }),
+    tx.scheduleOverride.findMany({}),
   ]);
   if (!reasonRow || reasonRow.clinicId !== clinicId || !rules) return null;
   const now = o.now ?? new Date();
@@ -88,6 +91,15 @@ export async function loadSlotContext(tx: Tx, clinicId: string, reasonId: string
     holds: holds.map((h) => ({ id: h.id, start: dbToWall(h.start), end: dbToWall(h.end), providerId: h.providerId, operatoryId: h.operatoryId ?? undefined, expiresAt: h.expiresAt.getTime(), sessionId: h.sessionId })),
     rules,
     now: nowInZone(clinic.timeZone, now),
+    locationId: o.locationId,
+    multiHours: multiHourRows.map((h) => ({ providerId: h.providerId, locationId: h.locationId, weekday: h.weekday, start: h.start, end: h.end })),
+    scheduleOverrides: overrideRows.map((ov) => ({
+      providerId: ov.providerId,
+      locationId: ov.locationId,
+      date: ov.date.toISOString().slice(0, 10),
+      closed: ov.closed,
+      ranges: (ov.ranges as { start: string; end: string }[]) ?? [],
+    })),
     sessionId: o.sessionId,
     providerId: o.providerId,
     staffOverride: o.staffOverride,
@@ -153,6 +165,7 @@ export async function purgeExpiredHolds(tx: Tx, now = new Date()) {
 export interface BookingInput {
   reasonId: string;
   providerId: string;
+  locationId?: string;
   start: string; // wall-clock
   patientType: "new" | "existing";
   patient: { firstName: string; lastName: string; dob: string; phone: string; email: string; message?: string };
@@ -205,10 +218,26 @@ async function upsertPatient(tx: Tx, clinicId: string, p: BookingInput["patient"
  */
 export async function createBooking(tx: Tx, clinicId: string, input: BookingInput, actor: Actor): Promise<BookingResult> {
   await withBookingLock(tx, clinicId);
+  const activeLocations = await tx.location.findMany({ where: { active: true }, orderBy: { order: "asc" } });
+  if (activeLocations.length === 0) {
+    throw badRequest("Add at least one active clinic location before creating appointments.");
+  }
+  const chosenLocation = input.locationId
+    ? activeLocations.find((l) => l.id === input.locationId)
+    : activeLocations[0];
+  if (!chosenLocation) throw badRequest("Selected clinic location is not active.");
+
   const now = input.now ?? new Date();
   const staff = input.bookedBy === "staff";
   const start = fromWall(input.start);
-  const loaded = await loadSlotContext(tx, clinicId, input.reasonId, { from: start, to: start, sessionId: input.sessionId, staffOverride: staff, now });
+  const loaded = await loadSlotContext(tx, clinicId, input.reasonId, {
+    from: start,
+    to: start,
+    locationId: chosenLocation.id,
+    sessionId: input.sessionId,
+    staffOverride: staff,
+    now,
+  });
   if (!loaded) throw notFound("Reason");
   const { clinic, reason, providers } = loaded;
   if (!staff && (clinic.deletedAt || ["paused", "suspended", "churned"].includes(clinic.status))) throw new ApiError(403, "clinic_unavailable", "Online booking is unavailable for this clinic.");
@@ -219,11 +248,12 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
     throw conflict(holdExpired ? "Your 5 minute hold expired and this time was taken. Please pick another time." : "That time is no longer available. Please pick another time.", "slot_taken");
   }
   const patient = await upsertPatient(tx, clinicId, input.patient, clinic.settings.scheduling.unarchivePatientOnBooking, now);
-  const status: AppointmentStatus = input.status ?? "unconfirmed";
+  const status: AppointmentStatus = input.status ?? "pending";
   const by = staff ? actor.name : input.bookingForSomeoneElse ? "Patient (online, booked by someone else)" : "Patient (online)";
   const appt = await tx.appointment.create({
     data: {
       clinicId,
+      locationId: chosenLocation.id,
       patientId: patient.id,
       createdAt: now,
       start: wallToDb(toWall(slot.start)),
@@ -251,7 +281,7 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
       bookedBy: input.bookedBy,
       statusHistory: { create: { clinicId, status, at: now, by } },
       consents: {
-        create: { clinicId, patientId: patient.id, kind: "sms", given: input.smsConsent, at: now, ip: input.consent?.ip ?? actor.ip, userAgent: input.consent?.userAgent ?? null, termsVersion: clinic.settings.legal.termsVersion },
+        create: { clinicId, patientId: patient.id, kind: "email", given: true, at: now, ip: input.consent?.ip ?? actor.ip, userAgent: input.consent?.userAgent ?? null, termsVersion: clinic.settings.legal.termsVersion },
       },
     },
     include: appointmentInclude,
@@ -264,12 +294,25 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
       at: now,
       title: staff ? "Staff booking added" : "New online booking",
       body: `${reason.name} on ${toWall(slot.start).replace("T", " at ")}`,
-      href: `/clinic/appointments?open=${appt.id}`,
+      href: `/clinic/${clinic.slug}/appointments?open=${appt.id}`,
     },
   });
-  await audit(tx, actor, { action: staff ? "Created manual booking" : "Patient booked online", category: "booking", target: appt.id, clinicId });
+  await audit(tx, actor, {
+    action: staff ? "Created manual booking" : "Patient booked online",
+    category: "booking",
+    target: appt.id,
+    clinicId,
+    after: { start: toWall(slot.start), providerId: slot.providerId, locationId: chosenLocation.id, status },
+  });
   const appointment = toAppointment(appt, manageTokenFor({ id: appt.id, version: appt.version, startUtc: zonedWallToUtc(dbToWall(appt.start), clinic.timeZone) }));
-  const jobs = await queueNotifications(tx, "booked", { clinic, appointment, reason, provider: providers.find((p) => p.id === slot.providerId), now });
+  const jobs = await queueNotifications(tx, status === "confirmed" ? "confirmed" : "booked", {
+    clinic,
+    appointment,
+    reason,
+    provider: providers.find((p) => p.id === slot.providerId),
+    locationName: chosenLocation.name,
+    now,
+  });
   return { appointment, jobs };
 }
 
@@ -307,7 +350,7 @@ export async function rescheduleBooking(tx: Tx, clinicId: string, appointmentId:
   const slot = isSlotAvailable({ start, providerId: input.providerId }, loaded.ctx, now.getTime());
   if (!slot) throw conflict("That time is no longer available. Please pick another time.", "slot_taken");
   const prev = dbToWall(row.start);
-  const nextStatus: AppointmentStatus = row.status === "cancelled" || row.status === "declined" ? "unconfirmed" : (row.status as AppointmentStatus);
+  const nextStatus: AppointmentStatus = row.status === "cancelled" || row.status === "declined" ? "pending" : (row.status as AppointmentStatus);
   const by = staff ? actor.name : "Patient (reschedule link)";
   const updated = await tx.appointment.update({
     where: { id: appointmentId },
@@ -323,13 +366,21 @@ export async function rescheduleBooking(tx: Tx, clinicId: string, appointmentId:
     include: appointmentInclude,
   });
   await cancelPendingMessages(tx, appointmentId, "Appointment was rescheduled");
-  await audit(tx, actor, { action: "Rescheduled appointment", category: "booking", target: appointmentId, clinicId });
+  await audit(tx, actor, {
+    action: "Rescheduled appointment",
+    category: "booking",
+    target: appointmentId,
+    clinicId,
+    before: { start: prev, providerId: row.providerId, status: row.status },
+    after: { start: toWall(slot.start), providerId: slot.providerId, status: nextStatus },
+  });
   const appointment = toAppointment(updated, tokenFor(clinic, updated));
   const provider = loaded.providers.find((p) => p.id === slot.providerId);
-  const jobs = await queueNotifications(tx, "rescheduled", { clinic, appointment, reason, provider, now });
+  const locRow = updated.locationId ? await tx.location.findUnique({ where: { id: updated.locationId }, select: { name: true } }) : null;
+  const jobs = await queueNotifications(tx, "rescheduled", { clinic, appointment, reason, provider, locationName: locRow?.name, now });
   // New reminders for the new time.
-  if (clinic.settings.notifications.remindersEnabled && (nextStatus === "unconfirmed" || nextStatus === "confirmed")) {
-    jobs.push(...(await queueNotifications(tx, "reminders", { clinic, appointment, reason, provider, now })));
+  if (clinic.settings.notifications.remindersEnabled && (nextStatus === "pending" || nextStatus === "unconfirmed" || nextStatus === "confirmed")) {
+    jobs.push(...(await queueNotifications(tx, "reminders", { clinic, appointment, reason, provider, locationName: locRow?.name, now })));
   }
   return { appointment, jobs };
 }
@@ -345,10 +396,12 @@ export interface StatusInput {
 }
 
 const ALLOWED: Record<AppointmentStatus, AppointmentStatus[]> = {
-  unconfirmed: ["confirmed", "cancelled", "declined", "complete", "no_show"],
-  confirmed: ["cancelled", "complete", "no_show", "unconfirmed"],
+  pending: ["confirmed", "cancelled", "declined", "completed", "complete", "no_show"],
+  unconfirmed: ["confirmed", "cancelled", "declined", "completed", "complete", "no_show"],
+  confirmed: ["cancelled", "completed", "complete", "no_show", "pending", "unconfirmed"],
+  completed: ["no_show"],
   complete: ["no_show"],
-  no_show: ["complete"],
+  no_show: ["completed", "complete"],
   cancelled: [],
   declined: [],
 };
@@ -361,27 +414,40 @@ export async function setAppointmentStatus(tx: Tx, clinicId: string, appointment
   if (!ALLOWED[from].includes(input.status)) throw badRequest(`Cannot change a ${from} appointment to ${input.status}.`);
   if (input.status === "declined" && !input.declineReason?.trim()) throw badRequest("Give a reason for declining.");
   const ending = input.status === "cancelled" || input.status === "declined";
+  const reasonNote = input.note?.trim() || input.declineReason?.trim() || null;
   const updated = await tx.appointment.update({
     where: { id: appointmentId },
     data: {
       status: input.status,
       declineReason: input.declineReason?.trim() || row.declineReason,
+      cancelReason: input.status === "cancelled" ? reasonNote : row.cancelReason,
       ...(ending ? { version: { increment: 1 } } : {}),
-      statusHistory: { create: { clinicId, status: input.status, at: now, by: input.by ?? actor.name, note: input.note?.trim() || input.declineReason?.trim() || null } },
+      statusHistory: { create: { clinicId, status: input.status, at: now, by: input.by ?? actor.name, note: reasonNote } },
     },
     include: appointmentInclude,
   });
   if (ending) {
     await cancelPendingMessages(tx, appointmentId, `Appointment was ${input.status}`);
     if (input.status === "cancelled") {
-      await tx.notification.create({ data: { clinicId, at: now, title: "Appointment cancelled", body: `${dbToWall(row.start).replace("T", " at ")}`, href: `/clinic/appointments?open=${appointmentId}` } });
+      await tx.notification.create({ data: { clinicId, at: now, title: "Appointment cancelled", body: `${dbToWall(row.start).replace("T", " at ")}`, href: `/clinic/${clinic.slug}/appointments?open=${appointmentId}` } });
     }
   }
-  await audit(tx, actor, { action: `Set status to ${input.status}`, category: "booking", target: appointmentId, clinicId, details: input.declineReason ? "Declined with reason" : undefined });
+  await audit(tx, actor, {
+    action: `Set status to ${input.status}`,
+    category: "booking",
+    target: appointmentId,
+    clinicId,
+    before: { status: from },
+    after: { status: input.status, reason: reasonNote },
+  });
   const appointment = toAppointment(updated, tokenFor(clinic, updated));
   let jobs: QueuedJob[] = [];
-  if (!input.silent && (input.status === "cancelled" || input.status === "declined")) {
-    jobs = await queueNotifications(tx, input.status, { clinic, appointment, reason, provider, now });
+  if (!input.silent) {
+    if (input.status === "confirmed") {
+      jobs = await queueNotifications(tx, "confirmed", { clinic, appointment, reason, provider, now });
+    } else if (input.status === "cancelled" || input.status === "declined") {
+      jobs = await queueNotifications(tx, input.status, { clinic, appointment, reason, provider, now });
+    }
   }
   return { appointment, jobs };
 }

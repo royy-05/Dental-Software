@@ -28,7 +28,7 @@ import { dayKey, dayPart, fromWall, hm, minuteOfDay, overlaps, toWall, type DayP
  */
 
 export const SLOT_HOLD_MINUTES = 5;
-export const BLOCKING_STATUSES: Appointment["status"][] = ["unconfirmed", "confirmed", "complete", "no_show"];
+export const BLOCKING_STATUSES: Appointment["status"][] = ["pending", "unconfirmed", "confirmed", "completed", "complete", "no_show"];
 
 export interface Slot {
   start: Date;
@@ -41,6 +41,22 @@ export interface Slot {
 export type SlotAppointment = Pick<Appointment, "id" | "start" | "end" | "providerId" | "operatoryId" | "status">;
 export type SlotHoldLike = Pick<SlotHold, "id" | "start" | "end" | "providerId" | "operatoryId" | "expiresAt" | "sessionId">;
 
+export interface MultiHourRow {
+  providerId: string;
+  locationId?: string | null;
+  weekday: number;
+  start: string;
+  end: string;
+}
+
+export interface DayOverrideRow {
+  providerId?: string | null;
+  locationId?: string | null;
+  date: string;
+  closed: boolean;
+  ranges: { start: string; end: string }[];
+}
+
 export interface SlotContext {
   reason: Reason;
   providers: Provider[]; // candidate providers (already filtered to the clinic)
@@ -52,6 +68,12 @@ export interface SlotContext {
   holds: SlotHoldLike[];
   rules: BookingRules;
   now: Date; // clinic wall-clock now
+  /** Optional location filter (checks provider locations and location-scoped hours/overrides). */
+  locationId?: string;
+  /** Optional multiple working-hour ranges per day per provider/location. */
+  multiHours?: MultiHourRow[];
+  /** Optional date-specific schedule overrides. */
+  scheduleOverrides?: DayOverrideRow[];
   /** Hold owned by the current session, ignored when checking conflicts. */
   sessionId?: string;
   /** Restrict to one provider ("First available" when undefined). */
@@ -137,48 +159,82 @@ export function getSlotsForDay(day: Date, ctx: SlotContext, nowMs: number = Date
 
   let providers = eligibleProviders(reason, ctx.providers, ctx.staffOverride);
   if (ctx.providerId) providers = providers.filter((p) => p.id === ctx.providerId);
+  if (ctx.locationId) providers = providers.filter((p) => !p.locationIds?.length || p.locationIds.includes(ctx.locationId!));
 
   const out: Slot[] = [];
   for (const p of providers) {
-    const ph = p.weeklyHours[wd];
-    if (!ph?.enabled) continue;
     if (p.timeOff.some((t) => dk >= t.start && dk <= t.end)) continue;
-    const winStart = Math.max(hm(ph.start), hm(clinicDay.start));
-    const winEnd = Math.min(hm(ph.end), hm(clinicDay.end));
+
+    // Resolve date-specific overrides first (provider+date > location+date > clinic+date), then multi-range hours, then legacy weeklyHours.
+    const providerOverride = ctx.scheduleOverrides?.find(
+      (o) => o.date === dk && o.providerId === p.id && (!ctx.locationId || !o.locationId || o.locationId === ctx.locationId),
+    );
+    const locationOverride = !providerOverride && ctx.locationId
+      ? ctx.scheduleOverrides?.find((o) => o.date === dk && !o.providerId && o.locationId === ctx.locationId)
+      : undefined;
+    const clinicOverride = !providerOverride && !locationOverride
+      ? ctx.scheduleOverrides?.find((o) => o.date === dk && !o.providerId && !o.locationId)
+      : undefined;
+    const override = providerOverride ?? locationOverride ?? clinicOverride;
+
+    let windows: { startMin: number; endMin: number }[] = [];
+    if (override) {
+      if (override.closed) continue;
+      windows = override.ranges.map((r) => ({ startMin: hm(r.start), endMin: hm(r.end) })).filter((w) => w.startMin < w.endMin);
+    } else if (ctx.multiHours?.some((h) => h.providerId === p.id && (!ctx.locationId || h.locationId === ctx.locationId || !h.locationId))) {
+      const scoped = ctx.multiHours.filter(
+        (h) => h.providerId === p.id && h.weekday === wd && (ctx.locationId ? h.locationId === ctx.locationId || !h.locationId : !h.locationId),
+      );
+      windows = scoped
+        .map((h) => ({ startMin: Math.max(hm(h.start), hm(clinicDay.start)), endMin: Math.min(hm(h.end), hm(clinicDay.end)) }))
+        .filter((w) => w.startMin < w.endMin);
+    } else {
+      const ph = p.weeklyHours[wd];
+      if (ph?.enabled) {
+        windows = [{ startMin: Math.max(hm(ph.start), hm(clinicDay.start)), endMin: Math.min(hm(ph.end), hm(clinicDay.end)) }].filter((w) => w.startMin < w.endMin);
+      }
+    }
+
+    if (windows.length === 0) continue;
+
     const breaks = p.breaks.filter((b) => b.weekday === "all" || b.weekday === wd);
     const rooms = reason.operatoryIds.length
       ? ctx.operatories.filter((o) => o.active && reason.operatoryIds.includes(o.id) && p.operatoryIds.includes(o.id))
       : [];
     if (reason.operatoryIds.length && rooms.length === 0) continue;
 
-    for (let m = winStart; m + reason.duration <= winEnd; m += interval) {
-      const start = addMinutes(d0, m);
-      const end = addMinutes(start, reason.duration);
-      const s = start.getTime();
-      const e = end.getTime();
-      if (s < earliest) continue;
-      if (breaks.some((b) => overlaps(m, m + reason.duration, hm(b.start), hm(b.end)))) continue;
-      if (
-        ctx.blockouts.some((b) => {
-          if (b.providerId && b.providerId !== p.id) return false;
-          if (b.operatoryId && !rooms.some((r) => r.id === b.operatoryId)) return false;
-          return overlaps(s, e, fromWall(b.start).getTime(), fromWall(b.end).getTime());
-        })
-      )
-        continue;
-      if (conflicts(byProvider.get(p.id), s, e, bufferMs)) continue;
-      let operatoryId: string | undefined;
-      if (rooms.length) {
-        const free = rooms.find(
-          (r) =>
-            !conflicts(byOperatory.get(r.id), s, e, bufferMs) &&
-            // an operatory-only blockout covering every room was handled above; check this room specifically
-            !ctx.blockouts.some((b) => b.operatoryId === r.id && overlaps(s, e, fromWall(b.start).getTime(), fromWall(b.end).getTime())),
-        );
-        if (!free) continue;
-        operatoryId = free.id;
+    const seenStarts = new Set<number>();
+    for (const win of windows) {
+      for (let m = win.startMin; m + reason.duration <= win.endMin; m += interval) {
+        if (seenStarts.has(m)) continue;
+        const start = addMinutes(d0, m);
+        const end = addMinutes(start, reason.duration);
+        const s = start.getTime();
+        const e = end.getTime();
+        if (s < earliest) continue;
+        if (breaks.some((b) => overlaps(m, m + reason.duration, hm(b.start), hm(b.end)))) continue;
+        if (
+          ctx.blockouts.some((b) => {
+            if (b.providerId && b.providerId !== p.id) return false;
+            if (b.operatoryId && !rooms.some((r) => r.id === b.operatoryId)) return false;
+            return overlaps(s, e, fromWall(b.start).getTime(), fromWall(b.end).getTime());
+          })
+        )
+          continue;
+        if (conflicts(byProvider.get(p.id), s, e, bufferMs)) continue;
+        let operatoryId: string | undefined;
+        if (rooms.length) {
+          const free = rooms.find(
+            (r) =>
+              !conflicts(byOperatory.get(r.id), s, e, bufferMs) &&
+              !ctx.blockouts.some((b) => b.operatoryId === r.id && overlaps(s, e, fromWall(b.start).getTime(), fromWall(b.end).getTime())),
+          );
+          if (!free) continue;
+          operatoryId = free.id;
+        }
+        seenStarts.add(m);
+        out.push({ start, end, providerId: p.id, operatoryId });
       }
-      out.push({ start, end, providerId: p.id, operatoryId });
     }
   }
   out.sort((a, b) => a.start.getTime() - b.start.getTime());
