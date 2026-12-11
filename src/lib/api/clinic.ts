@@ -1,24 +1,21 @@
 "use client";
 
-/**
- * Clinic panel data hooks (TanStack Query over /api/clinics/:clinicId/...). Every hook is scoped to the clinic
- * selected in the top bar. Mutations go through `useApiMutation` (toasts + cache invalidation).
- */
 import { useQuery } from "@tanstack/react-query";
 import type {
-  AdSpend,
   Appointment,
-  ClinicFlow,
+  AuditEntry,
   ClinicInsurance,
+  ClinicLocation,
+  ClinicSettings,
+  Holiday,
   InsuranceCarrier,
-  MessageLog,
+  Invoice,
   MessageTemplate,
-  Operatory,
-  OptOut,
+  Plan,
   Provider,
   Reason,
-  Referrer,
-  StarterTemplate,
+  Role,
+  ScheduleOverride,
   Ticket,
   User,
 } from "@/types";
@@ -27,128 +24,387 @@ import { fromWall } from "@/lib/time";
 import { api } from "./client";
 import { qk, useClinicId } from "./session";
 
-export interface ClinicConfig {
-  reasons: Reason[];
-  providers: Provider[];
-  operatories: Operatory[];
-  referrers: Referrer[];
-  insurances: ClinicInsurance[];
-  flow: ClinicFlow;
-  carriers: InsuranceCarrier[];
+// ---------- Overview ----------
+
+export interface ClinicOverview {
+  clinic: { id: string; name: string; slug: string; timeZone: string; currency: string; country: string };
+  todayKey: string;
+  counts: {
+    today: number;
+    next7Days: number;
+    pendingApprovals: number;
+    recentCancellations: number;
+  };
+  upcomingToday: Appointment[];
+  recentCancellations: Appointment[];
+  checklist: { key: string; label: string; done: boolean; href: string }[];
+  completedSteps: number;
 }
 
-const EMPTY: ClinicConfig = { reasons: [], providers: [], operatories: [], referrers: [], insurances: [], carriers: [], flow: undefined as unknown as ClinicFlow };
-
-/** Reasons, providers, operatories, referrers, insurances and the booking flow in one request. */
-export function useClinicConfig(clinicIdOverride?: string) {
-  const selected = useClinicId();
-  const clinicId = clinicIdOverride ?? selected;
-  const q = useQuery({ queryKey: qk.clinicRes(clinicId, "config"), queryFn: () => api<ClinicConfig>(`/api/clinics/${clinicId}/data`), enabled: !!clinicId, staleTime: 30_000 });
-  return { ...q, clinicId, config: q.data ?? EMPTY };
-}
-
-export interface AppointmentWindow {
-  from?: string; // YYYY-MM-DD
-  to?: string;
-  status?: Appointment["status"];
-  providerId?: string;
-}
-
-/** Appointments in a date window (default: 60 days back to 90 days ahead), newest first. */
-export function useAppointments(window: AppointmentWindow = {}, opts: { enabled?: boolean; refetchInterval?: number } = {}) {
+export function useClinicOverview() {
   const clinicId = useClinicId();
-  const qs = new URLSearchParams(Object.entries(window).filter(([, v]) => v) as [string, string][]).toString();
   return useQuery({
-    queryKey: qk.clinicRes(clinicId, "appointments", window),
-    queryFn: () => api<Appointment[]>(`/api/clinics/${clinicId}/appointments${qs ? `?${qs}` : ""}`),
-    enabled: !!clinicId && opts.enabled !== false,
-    refetchInterval: opts.refetchInterval,
+    queryKey: qk.clinicRes(clinicId, "overview"),
+    queryFn: () => api<ClinicOverview>(`/api/clinics/${clinicId}/overview`),
+    enabled: !!clinicId,
     staleTime: 15_000,
   });
 }
 
-export function useAppointment(id: string | null) {
+// ---------- Locations ----------
+
+export function useLocations() {
   const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "appointment", id), queryFn: () => api<Appointment>(`/api/clinics/${clinicId}/appointments/${id}`), enabled: !!clinicId && !!id, staleTime: 0 });
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "locations"),
+    queryFn: () => api<ClinicLocation[]>(`/api/clinics/${clinicId}/locations`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
+}
+
+// ---------- Providers & Reasons ----------
+
+export function useProviders() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "providers"),
+    queryFn: () => api<Provider[]>(`/api/clinics/${clinicId}/providers`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
+}
+
+export interface LibraryReasonItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  duration: number;
+  patientType: string;
+  specialty: string;
+}
+
+export function useReasons() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "reasons"),
+    queryFn: () => api<Reason[]>(`/api/clinics/${clinicId}/reasons`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
+}
+
+export function useLibraryReasons() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "library-reasons"),
+    queryFn: () => api<LibraryReasonItem[]>(`/api/clinics/${clinicId}/reasons/import-library`),
+    enabled: !!clinicId,
+    staleTime: 5 * 60_000,
+  });
+}
+
+// ---------- Schedule & Slots ----------
+
+export interface ClinicScheduleData {
+  settings: { slotInterval: number; bufferMinutes: number };
+  timeZone: string;
+  locations: ClinicLocation[];
+  providers: Provider[];
+  reasons: Reason[];
+  holidays: Holiday[];
+  blockouts: { id: string; label: string; start: string; end: string; providerId?: string; locationId?: string }[];
+  overrides: ScheduleOverride[];
+}
+
+export function useSchedule() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "schedule"),
+    queryFn: () => api<ClinicScheduleData>(`/api/clinics/${clinicId}/schedule`),
+    enabled: !!clinicId,
+    staleTime: 15_000,
+  });
 }
 
 export interface SlotDto {
   start: string;
   end: string;
   providerId: string;
-  operatoryId?: string;
+  locationId?: string;
 }
-export const toSlot = (s: SlotDto): Slot => ({ start: fromWall(s.start), end: fromWall(s.end), providerId: s.providerId, operatoryId: s.operatoryId });
+export const toSlot = (s: SlotDto): Slot => ({
+  start: fromWall(s.start),
+  end: fromWall(s.end),
+  providerId: s.providerId,
+  operatoryId: s.locationId,
+});
 
-/** Staff slot picker: slots for one day with staff override rules. */
-export function useStaffSlots(p: { reasonId?: string; date: string; providerId?: string; ignoreAppointmentId?: string }) {
+export function useStaffSlots(p: { reasonId?: string; date: string; providerId?: string; locationId?: string; ignoreAppointmentId?: string }) {
   const clinicId = useClinicId();
   const qs = new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][]).toString();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "slots", p), queryFn: async () => (await api<SlotDto[]>(`/api/clinics/${clinicId}/slots?${qs}`)).map(toSlot), enabled: !!clinicId && !!p.reasonId && !!p.date, staleTime: 5_000 });
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "slots", p),
+    queryFn: async () => (await api<SlotDto[]>(`/api/clinics/${clinicId}/slots?${qs}`)).map(toSlot),
+    enabled: !!clinicId && !!p.reasonId && !!p.date,
+    staleTime: 5_000,
+  });
 }
+
+export function useSchedulePreview(p: { date: string; reasonId?: string; providerId?: string; locationId?: string }) {
+  const clinicId = useClinicId();
+  const qs = new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][]).toString();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "schedule-preview", p),
+    queryFn: () => api<{ date: string; timeZone: string; reasonId: string | null; slots: SlotDto[] }>(`/api/clinics/${clinicId}/schedule/preview?${qs}`),
+    enabled: !!clinicId && !!p.date,
+    staleTime: 5_000,
+  });
+}
+
+// ---------- Appointments ----------
+
+export interface AppointmentFilterParams {
+  from?: string;
+  to?: string;
+  status?: string;
+  providerId?: string;
+  locationId?: string;
+  reasonId?: string;
+  q?: string;
+}
+
+export function useAppointments(filter: AppointmentFilterParams = {}, opts: { enabled?: boolean; refetchInterval?: number } = {}) {
+  const clinicId = useClinicId();
+  const qs = new URLSearchParams(
+    Object.entries(filter).filter(([, v]) => v !== undefined && v !== "" && v !== "all") as [string, string][],
+  ).toString();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "appointments", filter),
+    queryFn: () => api<Appointment[]>(`/api/clinics/${clinicId}/appointments${qs ? `?${qs}` : ""}`),
+    enabled: !!clinicId && opts.enabled !== false,
+    refetchInterval: opts.refetchInterval,
+    staleTime: 10_000,
+  });
+}
+
+export function useAppointment(id: string | null) {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "appointment", id),
+    queryFn: () => api<Appointment>(`/api/clinics/${clinicId}/appointments/${id}`),
+    enabled: !!clinicId && !!id,
+    staleTime: 0,
+  });
+}
+
+// ---------- Patients ----------
+
+export interface ClinicPatientItem {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  dob: string;
+  gender: string;
+  notes: string;
+  insurance: { carrier: string; memberId: string };
+  createdAt: string;
+  updatedAt: string;
+  _count?: { appointments: number };
+}
+
+export interface ClinicPatientDetail extends ClinicPatientItem {
+  appointments: Appointment[];
+}
+
+export function usePatients(q = "", includeDeleted = false) {
+  const clinicId = useClinicId();
+  const qs = new URLSearchParams({
+    ...(q.trim() ? { q: q.trim() } : {}),
+    ...(includeDeleted ? { includeDeleted: "1" } : {}),
+  }).toString();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "patients", q, includeDeleted),
+    queryFn: () => api<ClinicPatientItem[]>(`/api/clinics/${clinicId}/patients${qs ? `?${qs}` : ""}`),
+    enabled: !!clinicId,
+    staleTime: 15_000,
+  });
+}
+
+export function usePatient(id: string | null) {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "patient", id),
+    queryFn: () => api<ClinicPatientDetail>(`/api/clinics/${clinicId}/patients/${id}`),
+    enabled: !!clinicId && !!id,
+    staleTime: 0,
+  });
+}
+
+// ---------- Insurances ----------
+
+export function useInsurances() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "insurances"),
+    queryFn: () =>
+      api<{
+        selfPayEnabled: boolean;
+        insurances: ClinicInsurance[];
+        carriers: InsuranceCarrier[];
+      }>(`/api/clinics/${clinicId}/insurances`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
+}
+
+// ---------- Widget Settings ----------
+
+export interface ClinicWidgetResponse {
+  slug: string;
+  branding: {
+    primaryColor: string;
+    logoUrl?: string;
+    welcomeText?: string;
+  };
+  settings: ClinicSettings;
+}
+
+export function useWidgetSettings() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "widget"),
+    queryFn: () => api<ClinicWidgetResponse>(`/api/clinics/${clinicId}/widget`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
+}
+
+// ---------- Templates ----------
 
 export function useTemplates() {
   const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "templates"), queryFn: () => api<MessageTemplate[]>(`/api/clinics/${clinicId}/templates`), enabled: !!clinicId });
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "templates"),
+    queryFn: () => api<MessageTemplate[]>(`/api/clinics/${clinicId}/templates`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
 }
 
-export function useStarterTemplates() {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "starters"), queryFn: () => api<StarterTemplate[]>(`/api/clinics/${clinicId}/flow/template`), enabled: !!clinicId, staleTime: 5 * 60_000 });
+// ---------- Analytics ----------
+
+export interface ClinicAnalyticsData {
+  range: { from: string; to: string };
+  summary: {
+    totalBookings: number;
+    confirmedCount: number;
+    completedCount: number;
+    cancelledCount: number;
+    noShowCount: number;
+    pendingCount: number;
+    noShowRate: number;
+    newPatients: number;
+    returningPatients: number;
+  };
+  byDay: { date: string; total: number; confirmed: number; completed: number; cancelled: number; noShow: number }[];
+  byStatus: { status: string; count: number }[];
+  bySource: { source: string; count: number }[];
+  topReasons: { reasonId: string; name: string; count: number }[];
+  topProviders: { providerId: string; name: string; count: number }[];
 }
+
+export function useClinicAnalytics(filter: { from?: string; to?: string; days?: number } = {}) {
+  const clinicId = useClinicId();
+  const qs = new URLSearchParams(
+    Object.entries(filter)
+      .filter(([, v]) => v !== undefined && v !== "")
+      .map(([k, v]) => [k, String(v)]),
+  ).toString();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "analytics", filter),
+    queryFn: () => api<ClinicAnalyticsData>(`/api/clinics/${clinicId}/analytics${qs ? `?${qs}` : ""}`),
+    enabled: !!clinicId,
+    staleTime: 30_000,
+  });
+}
+
+// ---------- Team ----------
 
 export type ClinicUser = User & { membershipId: string };
-export function useClinicUsers() {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "users"), queryFn: () => api<ClinicUser[]>(`/api/clinics/${clinicId}/users`), enabled: !!clinicId });
+export interface ClinicPendingInvite {
+  id: string;
+  email: string;
+  role: Role;
+  invitedByName: string;
+  createdAt: string;
+  expiresAt: string;
 }
+
+export function useClinicTeam() {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "users"),
+    queryFn: () => api<{ members: ClinicUser[]; invites: ClinicPendingInvite[] }>(`/api/clinics/${clinicId}/users`),
+    enabled: !!clinicId,
+    staleTime: 15_000,
+  });
+}
+
+// ---------- Billing & Audit (Settings) ----------
+
+export function useClinicBilling(enabled = true) {
+  const clinicId = useClinicId();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "billing"),
+    queryFn: () =>
+      api<{
+        plan: Pick<Plan, "id" | "name" | "description" | "priceMonthly" | "currency" | "billingPeriod" | "limits"> | null;
+        clinicCurrency: string;
+        clinicStatus: string;
+        invoices: Invoice[];
+      }>(`/api/clinics/${clinicId}/billing`),
+    enabled: !!clinicId && enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useClinicAudit(
+  filter: { category?: string; q?: string; from?: string; to?: string; page?: number; pageSize?: number } = {},
+  enabled = true,
+) {
+  const clinicId = useClinicId();
+  const qs = new URLSearchParams(
+    Object.entries(filter)
+      .filter(([, v]) => v !== undefined && v !== "" && v !== "all")
+      .map(([k, v]) => [k, String(v)]),
+  ).toString();
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "audit", filter),
+    queryFn: () =>
+      api<{ total: number; page: number; pageSize: number; entries: AuditEntry[] }>(
+        `/api/clinics/${clinicId}/audit${qs ? `?${qs}` : ""}`,
+      ),
+    enabled: !!clinicId && enabled,
+    staleTime: 15_000,
+  });
+}
+
+// ---------- Support Tickets ----------
 
 export function useTickets() {
   const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "tickets"), queryFn: () => api<Ticket[]>(`/api/clinics/${clinicId}/tickets`), enabled: !!clinicId });
+  return useQuery({
+    queryKey: qk.clinicRes(clinicId, "tickets"),
+    queryFn: () => api<Ticket[]>(`/api/clinics/${clinicId}/tickets`),
+    enabled: !!clinicId,
+    staleTime: 15_000,
+  });
 }
 
-export function useAdSpend() {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "ad-spend"), queryFn: () => api<AdSpend[]>(`/api/clinics/${clinicId}/ad-spend`), enabled: !!clinicId });
-}
-
-export function useMessages(filter: { appointmentId?: string; channel?: "email" | "sms"; to?: string; limit?: number } = {}, opts: { refetchInterval?: number } = {}) {
-  const clinicId = useClinicId();
-  const qs = new URLSearchParams(Object.entries(filter).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "messages", filter), queryFn: () => api<MessageLog[]>(`/api/clinics/${clinicId}/messages${qs ? `?${qs}` : ""}`, { background: true }), enabled: !!clinicId, refetchInterval: opts.refetchInterval, staleTime: 5_000 });
-}
-
-export function useOptOuts() {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "opt-outs"), queryFn: () => api<OptOut[]>(`/api/clinics/${clinicId}/opt-outs`), enabled: !!clinicId });
-}
-
-// ---------- reports (SQL on the server) ----------
-
-export interface DayRange {
-  from: string;
-  to: string;
-}
-
-export function useHomeReport(range: DayRange | undefined) {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "report-home", range), queryFn: () => api<import("@/components/home/metrics").HomeMetrics>(`/api/clinics/${clinicId}/reports/home?from=${range!.from}&to=${range!.to}`), enabled: !!clinicId && !!range, staleTime: 30_000 });
-}
-
-export type PerformanceReport = Awaited<ReturnType<typeof import("@/server/services/reports").performanceReport>>;
-export function usePerformanceReport(range: DayRange | undefined, enabled = true) {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "report-performance", range), queryFn: () => api<PerformanceReport>(`/api/clinics/${clinicId}/reports/performance?from=${range!.from}&to=${range!.to}`), enabled: !!clinicId && !!range && enabled, staleTime: 30_000 });
-}
-
-export type FormAnalyticsReport = Awaited<ReturnType<typeof import("@/server/services/reports").formAnalyticsReport>>;
-export function useFormAnalyticsReport(range: DayRange | undefined, source: string) {
-  const clinicId = useClinicId();
-  return useQuery({ queryKey: qk.clinicRes(clinicId, "report-form", range, source), queryFn: () => api<FormAnalyticsReport>(`/api/clinics/${clinicId}/reports/form-analytics?from=${range!.from}&to=${range!.to}&source=${source}`), enabled: !!clinicId && !!range, staleTime: 30_000 });
-}
-
-/** Path helper for mutations. */
 export function clinicPath(clinicId: string | undefined, suffix: string) {
   return `/api/clinics/${clinicId}${suffix}`;
 }
