@@ -6,7 +6,6 @@ import type {
   AuditEntry,
   ClinicInsurance,
   ClinicLocation,
-  ClinicSettings,
   Holiday,
   InsuranceCarrier,
   Invoice,
@@ -252,7 +251,7 @@ export function useInsurances() {
     queryKey: qk.clinicRes(clinicId, "insurances"),
     queryFn: () =>
       api<{
-        selfPayEnabled: boolean;
+        selfPayAccepted: boolean;
         insurances: ClinicInsurance[];
         carriers: InsuranceCarrier[];
       }>(`/api/clinics/${clinicId}/insurances`),
@@ -264,13 +263,20 @@ export function useInsurances() {
 // ---------- Widget Settings ----------
 
 export interface ClinicWidgetResponse {
+  widgetLive: boolean;
   slug: string;
-  branding: {
-    primaryColor: string;
-    logoUrl?: string;
-    welcomeText?: string;
-  };
-  settings: ClinicSettings;
+  bookingUrl: string;
+  scriptTag: string;
+  primaryColor: string;
+  logoUrl: string;
+  welcomeText: string;
+  minNoticeHours: number;
+  bookingWindowDays: number;
+  autoConfirm: boolean;
+  allowNewPatients: boolean;
+  requireInsurance: boolean;
+  policyText: string;
+  cancellationWindowHours: number;
 }
 
 export function useWidgetSettings() {
@@ -298,23 +304,24 @@ export function useTemplates() {
 // ---------- Analytics ----------
 
 export interface ClinicAnalyticsData {
-  range: { from: string; to: string };
+  from: string;
+  to: string;
   summary: {
     totalBookings: number;
-    confirmedCount: number;
-    completedCount: number;
-    cancelledCount: number;
-    noShowCount: number;
-    pendingCount: number;
+    confirmed: number;
+    completed: number;
+    cancelled: number;
+    pending: number;
+    noShows: number;
     noShowRate: number;
     newPatients: number;
     returningPatients: number;
   };
-  byDay: { date: string; total: number; confirmed: number; completed: number; cancelled: number; noShow: number }[];
+  overTime: { day: string; total: number; confirmed: number; completed: number; cancelled: number; noShow: number }[];
   byStatus: { status: string; count: number }[];
   bySource: { source: string; count: number }[];
-  topReasons: { reasonId: string; name: string; count: number }[];
-  topProviders: { providerId: string; name: string; count: number }[];
+  topReasons: { id: string; name: string; count: number }[];
+  topProviders: { id: string; name: string; count: number }[];
 }
 
 export function useClinicAnalytics(filter: { from?: string; to?: string; days?: number } = {}) {
@@ -334,14 +341,16 @@ export function useClinicAnalytics(filter: { from?: string; to?: string; days?: 
 
 // ---------- Team ----------
 
-export type ClinicUser = User & { membershipId: string };
+export type ClinicUser = User & { membershipId: string; membershipStatus?: string };
 export interface ClinicPendingInvite {
   id: string;
   email: string;
+  name?: string;
   role: Role;
   invitedByName: string;
   createdAt: string;
   expiresAt: string;
+  expired?: boolean;
 }
 
 export function useClinicTeam() {

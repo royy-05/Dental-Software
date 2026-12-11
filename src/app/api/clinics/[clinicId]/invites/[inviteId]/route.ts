@@ -3,7 +3,7 @@ import { withPlatform, withTenant } from "@/server/db";
 import { audit } from "@/server/audit";
 import { notFound } from "@/server/errors";
 import { resendInviteById, revokeInviteById } from "@/server/auth/accounts";
-import { dispatchEmailJobs } from "@/server/jobs/email";
+import { dispatchEmailJobs } from "@/server/messaging/templates";
 
 export const POST = handler(
   { summary: "Resend a clinic team invite email", access: { kind: "clinic", permission: "users:manage" }, params: idParams("inviteId") },
