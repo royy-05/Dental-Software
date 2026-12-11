@@ -5,8 +5,10 @@
 export const FEATURES = {
   clinicPanel: true,
   clinicLogin: true,
-  patientWidget: false,
-  embedDemo: false,
+  widget: true,
+  bookingPage: true,
+  patientWidget: true,
+  embedDemo: process.env.NODE_ENV !== "production",
   sms: false,
   whatsapp: false,
   billingGateway: false,

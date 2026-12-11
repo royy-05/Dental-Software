@@ -31,7 +31,7 @@ export async function slugTaken(tx: Tx, slug: string, exceptId?: string) {
   });
   if (row) return true;
   const hist = await tx.clinicSlugHistory.findFirst({
-    where: { slug, NOT: exceptId ? { clinicId: exceptId } : undefined },
+    where: { oldSlug: slug, NOT: exceptId ? { clinicId: exceptId } : undefined },
     select: { id: true },
   });
   return !!hist;

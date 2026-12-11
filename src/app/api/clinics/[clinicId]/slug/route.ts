@@ -17,11 +17,11 @@ export const PATCH = handler(
       const current = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId } });
       if (current.slug === body.slug) return { slug: current.slug, unchanged: true };
       await tx.clinicSlugHistory.upsert({
-        where: { slug: current.slug },
-        create: { clinicId, slug: current.slug },
+        where: { oldSlug: current.slug },
+        create: { clinicId, oldSlug: current.slug },
         update: { clinicId },
       });
-      await tx.clinicSlugHistory.deleteMany({ where: { clinicId, slug: body.slug } });
+      await tx.clinicSlugHistory.deleteMany({ where: { clinicId, oldSlug: body.slug } });
       await tx.clinic.update({ where: { id: clinicId }, data: { slug: body.slug } });
       await audit(tx, actor, {
         action: `Changed clinic slug from "${current.slug}" to "${body.slug}"`,

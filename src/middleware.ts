@@ -2,27 +2,36 @@ import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
 import { authConfig } from "./auth.config";
 import { FEATURES } from "./lib/features";
-import { bookFrameAncestors } from "./lib/origins";
+import { bookFrameAncestors, parseAllowedOrigins } from "./lib/origins";
 
 const { auth } = NextAuth(authConfig);
 
-function buildCsp(pathname: string): string {
-  const isProd = process.env.NODE_ENV === "production";
-  const isBook = pathname.startsWith("/book");
-  const isStrictNoFrame =
-    pathname.startsWith("/clinic") ||
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/account") ||
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/forgot-password") ||
-    pathname.startsWith("/reset-password") ||
-    pathname.startsWith("/invite");
+async function resolveWidgetFrameAncestors(origin: string, pathname: string): Promise<string> {
+  const envOrigins = parseAllowedOrigins(process.env.EMBED_ALLOWED_ORIGINS);
+  const seg = pathname.split("/")[2] ?? "";
+  let clinicOrigins: string[] = [];
+  if (/^[a-z0-9-]{3,80}$/.test(seg)) {
+    try {
+      const res = await fetch(new URL(`/api/public/clinics/${seg}/origins`, origin), {
+        cache: "no-store",
+        signal: AbortSignal.timeout(400),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { allowedOrigins?: string[] };
+        clinicOrigins = parseAllowedOrigins((data.allowedOrigins ?? []).join(" "));
+      }
+    } catch {
+      // Fallback safely to env origins + self if internal lookup times out
+    }
+  }
+  const combined = [...new Set([...envOrigins, ...clinicOrigins])];
+  return combined.length ? `'self' ${combined.join(" ")}` : bookFrameAncestors(process.env.EMBED_ALLOWED_ORIGINS);
+}
 
-  const frameAncestors = isBook
-    ? bookFrameAncestors(process.env.EMBED_ALLOWED_ORIGINS)
-    : isStrictNoFrame
-      ? "'none'"
-      : "'self'";
+function buildCsp(pathname: string, widgetFrameAncestors?: string): string {
+  const isProd = process.env.NODE_ENV === "production";
+  const isWidget = pathname.startsWith("/widget/");
+  const frameAncestors = isWidget ? (widgetFrameAncestors ?? "'self'") : "'none'";
 
   const scriptSrc = isProd ? "'self' 'unsafe-inline'" : "'self' 'unsafe-inline' 'unsafe-eval'";
   const connectSrc = isProd ? "'self'" : "'self' ws: wss:";
@@ -41,18 +50,13 @@ function buildCsp(pathname: string): string {
   ].join("; ");
 }
 
-function applySecurityHeaders(res: NextResponse, pathname: string): NextResponse {
+function applySecurityHeaders(res: NextResponse, pathname: string, widgetFrameAncestors?: string): NextResponse {
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  res.headers.set("Content-Security-Policy", buildCsp(pathname));
-  if (!pathname.startsWith("/book")) {
-    const deny =
-      pathname.startsWith("/clinic") ||
-      pathname.startsWith("/admin") ||
-      pathname.startsWith("/account") ||
-      pathname.startsWith("/login");
-    res.headers.set("X-Frame-Options", deny ? "DENY" : "SAMEORIGIN");
+  res.headers.set("Content-Security-Policy", buildCsp(pathname, widgetFrameAncestors));
+  if (!pathname.startsWith("/widget/")) {
+    res.headers.set("X-Frame-Options", "DENY");
   }
   if (pathname.startsWith("/clinic") || pathname.startsWith("/admin")) {
     res.headers.set("Cache-Control", "no-store");
@@ -72,13 +76,16 @@ const isPublicClinicAuthPath = (pathname: string) =>
   pathname.startsWith("/clinic/reset-password") ||
   pathname.startsWith("/clinic/invite");
 
-export default auth((req) => {
+export default auth(async (req) => {
   const { pathname, search } = req.nextUrl;
 
   if (!FEATURES.clinicPanel && pathname.startsWith("/clinic") && pathname !== "/clinic/login") {
     return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
   }
-  if (!FEATURES.patientWidget && pathname.startsWith("/book")) {
+  if (!FEATURES.bookingPage && pathname.startsWith("/book")) {
+    return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
+  }
+  if (!FEATURES.widget && pathname.startsWith("/widget")) {
     return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
   }
   if (!FEATURES.embedDemo && pathname === "/embed-demo") {
@@ -99,9 +106,13 @@ export default auth((req) => {
     }
   }
 
-  return applySecurityHeaders(NextResponse.next(), pathname);
+  const widgetAncestors = pathname.startsWith("/widget/")
+    ? await resolveWidgetFrameAncestors(req.nextUrl.origin, pathname)
+    : undefined;
+
+  return applySecurityHeaders(NextResponse.next(), pathname, widgetAncestors);
 });
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!api|embed\\.js|_next/static|_next/image|favicon.ico).*)"],
 };

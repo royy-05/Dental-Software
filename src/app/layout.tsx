@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, JetBrains_Mono, Public_Sans } from "next/font/google";
+import { Bricolage_Grotesque, JetBrains_Mono, Noto_Sans, Public_Sans } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
 
 const publicSans = Public_Sans({
   subsets: ["latin"],
   variable: "--font-sans",
+  display: "swap",
+});
+
+const notoSans = Noto_Sans({
+  subsets: ["latin", "devanagari"],
+  variable: "--font-noto-sans",
   display: "swap",
 });
 
@@ -49,7 +55,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${publicSans.variable} ${bricolage.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={`${publicSans.variable} ${notoSans.variable} ${bricolage.variable} ${jetbrainsMono.variable}`}>
       <body>
         <a
           href="#main"

@@ -64,7 +64,12 @@ function headerHost(value: string | null): string | null {
   }
 }
 
-function verifyRequestOrigin(req: NextRequest, access: Access, policy?: "default" | "embed" | "exempt") {
+async function verifyRequestOrigin(
+  req: NextRequest,
+  access: Access,
+  rawParams: Record<string, string | string[]>,
+  policy?: "default" | "embed" | "exempt",
+) {
   if (!MUTATING_METHODS.has(req.method.toUpperCase())) return;
   if (policy === "exempt") return;
   const pathname = req.nextUrl.pathname;
@@ -91,6 +96,17 @@ function verifyRequestOrigin(req: NextRequest, access: Access, policy?: "default
   if (embedMode) {
     for (const h of parseAllowedOriginHosts(process.env.EMBED_ALLOWED_ORIGINS)) {
       allowedHosts.add(h);
+    }
+    const rawSlug = typeof rawParams.slug === "string" ? rawParams.slug.trim().toLowerCase() : "";
+    if (/^[a-z0-9-]{3,80}$/.test(rawSlug)) {
+      const clinicRow = await withPlatform((tx) =>
+        tx.clinic.findFirst({ where: { slug: rawSlug, deletedAt: null }, select: { allowedOrigins: true } }),
+      ).catch(() => null);
+      if (clinicRow?.allowedOrigins?.length) {
+        for (const h of parseAllowedOriginHosts(clinicRow.allowedOrigins.join(" "))) {
+          allowedHosts.add(h);
+        }
+      }
     }
   }
 
@@ -128,7 +144,7 @@ export function handler<P extends ZodType = ZodType<Record<string, string>>, Q e
       const rawParams = (await routeCtx.params) ?? {};
       const access = spec.access;
 
-      verifyRequestOrigin(req, access, spec.originPolicy);
+      await verifyRequestOrigin(req, access, rawParams, spec.originPolicy);
 
       // 1. authenticate
       let authCtx: AuthContext | null = null;
