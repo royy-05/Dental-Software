@@ -15,7 +15,8 @@ export function IdleTimeout() {
   useEffect(() => {
     const expire = async () => {
       qc.clear();
-      await signOut({ redirectTo: `/admin/login?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}` });
+      const loginBase = window.location.pathname.startsWith("/clinic") ? "/clinic/login" : "/admin/login";
+      await signOut({ redirectTo: `${loginBase}?reason=expired&next=${encodeURIComponent(window.location.pathname + window.location.search)}` });
     };
     const reset = () => {
       if (timer.current) clearTimeout(timer.current);

@@ -53,11 +53,30 @@ export type PlatformEmailTemplate =
       loginUrl: string;
     }
   | {
+      key: "clinic_staff_invite";
+      inviterName: string;
+      staffName: string;
+      clinicName: string;
+      roleLabel: string;
+      inviteUrl: string;
+      expiresDays: number;
+    }
+  | {
       key: "ticket_reply";
       clinicName: string;
       subject: string;
       replyAuthor: string;
       body: string;
+    }
+  | {
+      key: "patient_booking_notice";
+      clinicName: string;
+      patientName: string;
+      subject: string;
+      headline: string;
+      bodyText: string;
+      details: { label: string; value: string }[];
+      manageUrl?: string;
     };
 
 export function baseAppUrl(): string {
@@ -272,6 +291,29 @@ export function renderPlatformEmail(tpl: PlatformEmailTemplate): { subject: stri
         }),
       };
     }
+    case "clinic_staff_invite": {
+      const subject = `You are invited to join ${tpl.clinicName} on Kivi Health`;
+      return {
+        subject,
+        ...renderEmailShell({
+          title: `Join ${tpl.clinicName} as ${tpl.roleLabel}`,
+          preview: `${tpl.inviterName} invited you to the clinic team at ${tpl.clinicName}.`,
+          paragraphs: [
+            `Hello ${tpl.staffName},`,
+            `${tpl.inviterName} invited you to join ${tpl.clinicName} on Kivi Health with the ${tpl.roleLabel} role.`,
+            `Use the button below to activate your account, choose a password and complete mandatory two-factor authentication setup. This invitation expires in ${tpl.expiresDays} days.`,
+          ],
+          ctaLabel: "Accept clinic invite",
+          ctaUrl: tpl.inviteUrl,
+          meta: [
+            { label: "Clinic", value: tpl.clinicName },
+            { label: "Role", value: tpl.roleLabel },
+            { label: "Invited by", value: tpl.inviterName },
+            { label: "Expires in", value: `${tpl.expiresDays} days` },
+          ],
+        }),
+      };
+    }
     case "ticket_reply": {
       const subject = `Update on support ticket (${tpl.clinicName}): ${tpl.subject}`;
       return {
@@ -283,6 +325,23 @@ export function renderPlatformEmail(tpl: PlatformEmailTemplate): { subject: stri
             `${tpl.replyAuthor} posted an update on your support ticket for ${tpl.clinicName}:`,
             tpl.body,
           ],
+        }),
+      };
+    }
+    case "patient_booking_notice": {
+      return {
+        subject: tpl.subject,
+        ...renderEmailShell({
+          title: tpl.headline,
+          preview: `${tpl.clinicName}: ${tpl.headline}`,
+          paragraphs: [
+            `Hello ${tpl.patientName},`,
+            ...tpl.bodyText.split(/\n{2,}/).filter((p) => p.trim().length > 0),
+          ],
+          meta: tpl.details,
+          ctaLabel: tpl.manageUrl ? "Manage appointment" : undefined,
+          ctaUrl: tpl.manageUrl,
+          footerNote: `Sent on behalf of ${tpl.clinicName}.`,
         }),
       };
     }

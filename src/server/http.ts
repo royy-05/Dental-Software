@@ -166,8 +166,13 @@ export function handler<P extends ZodType = ZodType<Record<string, string>>, Q e
           ).catch(() => undefined);
           throw forbidden();
         }
-        const clinic = await withPlatform((tx) => tx.clinic.findUnique({ where: { id: clinicId }, select: { deletedAt: true } }));
-        if (!clinic || (clinic.deletedAt && !authCtx!.platformRole)) throw notFound("Clinic");
+        if (authCtx!.impersonation && MUTATING_METHODS.has(req.method.toUpperCase())) {
+          throw forbidden("Impersonation sessions are read-only.");
+        }
+        const clinic = await withPlatform((tx) => tx.clinic.findUnique({ where: { id: clinicId }, select: { deletedAt: true, status: true } }));
+        if (!clinic || (clinic.deletedAt && !authCtx!.platformRole) || (clinic.status === "suspended" && !authCtx!.platformRole)) {
+          throw notFound("Clinic");
+        }
         if (access.feature && !(await featureEnabledForClinic(clinicId, access.feature))) throw forbidden("This module is not enabled for this clinic.");
       } else if (access.kind === "platform") {
         if (!authCtx!.platformRole || !can(authCtx!.platformRole, access.permission)) {

@@ -66,6 +66,12 @@ const isPublicAdminAuthPath = (pathname: string) =>
   pathname.startsWith("/admin/reset-password") ||
   pathname.startsWith("/admin/invite");
 
+const isPublicClinicAuthPath = (pathname: string) =>
+  pathname === "/clinic/login" ||
+  pathname === "/clinic/forgot-password" ||
+  pathname.startsWith("/clinic/reset-password") ||
+  pathname.startsWith("/clinic/invite");
+
 export default auth((req) => {
   const { pathname, search } = req.nextUrl;
 
@@ -85,7 +91,7 @@ export default auth((req) => {
     return NextResponse.redirect(url);
   }
 
-  if ((pathname.startsWith("/clinic") && pathname !== "/clinic/login") || pathname.startsWith("/account")) {
+  if ((pathname.startsWith("/clinic") && !isPublicClinicAuthPath(pathname)) || pathname.startsWith("/account")) {
     if (!req.auth) {
       const url = new URL(FEATURES.clinicLogin ? "/clinic/login" : "/admin/login", req.nextUrl.origin);
       url.searchParams.set("next", pathname + search);

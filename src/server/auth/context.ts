@@ -15,7 +15,7 @@ export interface AuthContext {
   email: string;
   platformRole: PlatformRole | null;
   memberships: { clinicId: string; role: Role }[];
-  impersonation: { clinicId: string; clinicName: string; reason: string; startedAt: string } | null;
+  impersonation: { clinicId: string; clinicSlug: string; clinicName: string; reason: string; startedAt: string } | null;
   twoFactor: boolean;
   needsTwoFactorSetup: boolean;
   lastReauthAt: number;
@@ -86,9 +86,10 @@ export async function loadSession(sessionId: string, opts: { ip: string; userAge
         ),
       ).catch(() => undefined);
     } else {
-      const c = await withPlatform((tx) => tx.clinic.findUnique({ where: { id: s.impersonationClinic! }, select: { name: true } })).catch(() => null);
+      const c = await withPlatform((tx) => tx.clinic.findUnique({ where: { id: s.impersonationClinic! }, select: { name: true, slug: true } })).catch(() => null);
       impersonation = {
         clinicId: s.impersonationClinic,
+        clinicSlug: c?.slug ?? "",
         clinicName: c?.name ?? s.impersonationClinic,
         reason: s.impersonationReason ?? "",
         startedAt: started.toISOString(),
@@ -96,12 +97,20 @@ export async function loadSession(sessionId: string, opts: { ip: string; userAge
     }
   }
 
-  const memberships = await withPlatform((tx) =>
-    tx.membership.findMany({ where: { userId: s.userId, clinic: { deletedAt: null } }, select: { clinicId: true, role: true } }),
-  );
-
   // If the user's platformRole is missing, ensure it stays null cleanly
   if (!isPlatformRole(s.user.platformRole)) platformRole = null;
+
+  const memberships = await withPlatform((tx) =>
+    tx.membership.findMany({
+      where: { userId: s.userId, status: "active", clinic: { deletedAt: null, status: { not: "suspended" } } },
+      select: { clinicId: true, role: true },
+    }),
+  );
+
+  if (!platformRole && memberships.length === 0) {
+    await prisma.authSession.update({ where: { id: s.id }, data: { revokedAt: new Date() } });
+    return null;
+  }
 
   return {
     sessionId: s.id,
@@ -112,7 +121,7 @@ export async function loadSession(sessionId: string, opts: { ip: string; userAge
     memberships: memberships.map((m) => ({ clinicId: m.clinicId, role: m.role as Role })),
     impersonation,
     twoFactor: s.user.twoFactor,
-    needsTwoFactorSetup: !!platformRole && !s.user.twoFactor,
+    needsTwoFactorSetup: (!!platformRole || memberships.length > 0) && !s.user.twoFactor,
     lastReauthAt: (s.lastReauthAt ?? s.createdAt).getTime(),
     ip: opts.ip,
     userAgent: opts.userAgent ?? s.userAgent ?? "",

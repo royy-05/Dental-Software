@@ -265,7 +265,7 @@ export interface AdminAnalyticsResponse {
 export interface AdminImpersonationResponse {
   clinicPanelEnabled: boolean;
   ttlMinutes: number;
-  active: { clinicId: string; clinicName: string; reason: string; startedAt: string; expiresAt: string } | null;
+  active: { clinicId: string; clinicSlug: string; clinicName: string; reason: string; startedAt: string; expiresAt: string } | null;
   clinics: { id: string; name: string; slug: string; status: string; country: string; timeZone: string }[];
 }
 

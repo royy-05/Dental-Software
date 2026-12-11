@@ -17,13 +17,17 @@ export interface MeClinic {
   slug: string;
   specialty: Clinic["specialty"];
   status: Clinic["status"];
+  country?: string;
+  currency?: string;
+  timeZone?: string;
+  logoUrl?: string | null;
   role: Role;
   permissions: Permission[];
 }
 export interface Me {
   user: User;
   platformRole: PlatformRole | null;
-  impersonation: { clinicId: string; reason: string; startedAt: string } | null;
+  impersonation: { clinicId: string; clinicSlug: string; clinicName: string; reason: string; startedAt: string } | null;
   needsTwoFactorSetup: boolean;
   reauthRequired: boolean;
   clinics: MeClinic[];

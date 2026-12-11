@@ -8,7 +8,7 @@ import { decrypt, sha256 } from "./crypto";
 import { verifyTotp } from "./totp";
 import { SESSION_MAX_AGE_SEC } from "./context";
 
-export type LoginFailure = "invalid" | "2fa_required" | "2fa_invalid" | "locked" | "rate_limited";
+export type LoginFailure = "invalid" | "2fa_required" | "2fa_invalid" | "locked" | "rate_limited" | "clinic_suspended";
 export type LoginResult = { ok: true; sessionId: string; userId: string } | { ok: false; code: LoginFailure };
 
 const LOCK_AFTER = 5;
@@ -18,9 +18,11 @@ export async function attemptLogin(input: {
   email: string;
   password: string;
   code?: string;
+  portal?: "admin" | "clinic";
   ip: string;
   userAgent: string;
 }): Promise<LoginResult> {
+  const portal = input.portal ?? "admin";
   const email = input.email.trim().toLowerCase();
   const [perEmail, perIp] = await Promise.all([
     hit(`login:email:${email}`, LIMITS.loginPerEmail.limit, LIMITS.loginPerEmail.windowSec),
@@ -29,11 +31,16 @@ export async function attemptLogin(input: {
   if (!perEmail.ok || !perIp.ok) return { ok: false, code: "rate_limited" };
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || !user.active || !user.passwordHash) {
+  const portalMismatch =
+    !user ||
+    (portal === "clinic" && Boolean(user.platformRole)) ||
+    (portal === "admin" && !user.platformRole);
+
+  if (!user || portalMismatch || !user.active || !user.passwordHash) {
     await burnPasswordCheck(input.password);
     await withPlatform(async (tx) => {
       await tx.loginAttempt.create({
-        data: { userId: user?.id ?? null, email, ip: input.ip, userAgent: input.userAgent, success: false, reason: "invalid_credentials" },
+        data: { userId: user?.id ?? null, email, ip: input.ip, userAgent: input.userAgent, success: false, reason: portalMismatch ? "wrong_portal" : "invalid_credentials" },
       });
     }).catch(() => undefined);
     return { ok: false, code: "invalid" };
@@ -71,6 +78,23 @@ export async function attemptLogin(input: {
 
   if (!(await verifyPassword(user.passwordHash, input.password))) {
     return recordFail("invalid", "Wrong password");
+  }
+
+  if (portal === "clinic") {
+    const clinicMemberships = await withPlatform((tx) =>
+      tx.membership.findMany({
+        where: { userId: user.id, status: "active" },
+        include: { clinic: { select: { id: true, status: true, deletedAt: true } } },
+      }),
+    );
+    const activeClinics = clinicMemberships.filter((m) => !m.clinic.deletedAt && m.clinic.status !== "suspended");
+    if (activeClinics.length === 0) {
+      await revokeAllSessions(user.id);
+      if (clinicMemberships.length > 0) {
+        return { ok: false, code: "clinic_suspended" };
+      }
+      return { ok: false, code: "invalid" };
+    }
   }
 
   let usedRecoveryCodeId: string | null = null;
@@ -132,7 +156,10 @@ export async function attemptLogin(input: {
 
     await tx.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: now } });
 
-    const memberships = await tx.membership.findMany({ where: { userId: user.id }, select: { clinicId: true, role: true } });
+    const memberships = await tx.membership.findMany({
+      where: { userId: user.id, status: "active", clinic: { deletedAt: null, status: { not: "suspended" } } },
+      select: { clinicId: true, role: true },
+    });
     const role = (user.platformRole ?? memberships[0]?.role ?? "front_desk") as Role;
     await audit(
       tx,
@@ -154,7 +181,7 @@ export async function attemptLogin(input: {
           ip: input.ip,
           userAgent: input.userAgent,
           at: now.toISOString(),
-          accountUrl: `${baseAppUrl()}/admin/account`,
+          accountUrl: user.platformRole ? `${baseAppUrl()}/admin/account` : `${baseAppUrl()}/clinic`,
         },
       });
       emailJobIds = [id];

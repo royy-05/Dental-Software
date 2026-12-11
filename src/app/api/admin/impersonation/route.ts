@@ -23,10 +23,11 @@ export const GET = handler(
         active: auth.impersonation
           ? {
               clinicId: auth.impersonation.clinicId,
+              clinicSlug: activeClinic?.slug ?? auth.impersonation.clinicSlug,
               clinicName: activeClinic?.name ?? auth.impersonation.clinicId,
               reason: auth.impersonation.reason,
-              startedAt: auth.impersonation.startedAt.toISOString(),
-              expiresAt: new Date(auth.impersonation.startedAt.getTime() + IMPERSONATION_TTL_MINUTES * 60_000).toISOString(),
+              startedAt: new Date(auth.impersonation.startedAt).toISOString(),
+              expiresAt: new Date(new Date(auth.impersonation.startedAt).getTime() + IMPERSONATION_TTL_MINUTES * 60_000).toISOString(),
             }
           : null,
         clinics,
@@ -44,7 +45,7 @@ export const POST = handler(
     if (!FEATURES.clinicPanel) {
       throw badRequest("Impersonation is available when the clinic panel launches.");
     }
-    await withPlatform(async (tx) => {
+    const clinicSlug = await withPlatform(async (tx) => {
       const clinic = await tx.clinic.findUnique({ where: { id: body.clinicId } });
       if (!clinic || clinic.deletedAt) throw notFound("Clinic");
       if (clinic.status === "suspended" && auth.platformRole !== "super_admin") {
@@ -65,8 +66,9 @@ export const POST = handler(
         details: `Reason: ${body.reason}`,
         after: { clinicId: clinic.id, reason: body.reason, expiresAt: new Date(startedAt.getTime() + IMPERSONATION_TTL_MINUTES * 60_000).toISOString() },
       });
+      return clinic.slug;
     });
-    return { ok: true, clinicId: body.clinicId };
+    return { ok: true, clinicId: body.clinicId, clinicSlug };
   },
 );
 

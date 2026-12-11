@@ -117,7 +117,7 @@ export async function createClinicOwnerInvite(
     clinicId: input.clinicId,
     after: { email, name: invite.name, clinicId: input.clinicId },
   });
-  const inviteUrl = `${baseAppUrl()}/admin/invite/${token}`;
+  const inviteUrl = `${baseAppUrl()}/clinic/invite/${token}`;
   const emailLogId = await queuePlatformEmail(tx, {
     to: email,
     clinicId: input.clinicId,
@@ -126,6 +126,62 @@ export async function createClinicOwnerInvite(
       inviterName: actor.name,
       ownerName: invite.name,
       clinicName: input.clinicName,
+      inviteUrl,
+      expiresDays: 7,
+    },
+  });
+  return { inviteId: invite.id, emailLogId };
+}
+
+export async function createClinicStaffInvite(
+  tx: Tx,
+  actor: Actor,
+  input: { clinicId: string; clinicName: string; email: string; name: string; role: "clinic_owner" | "clinic_manager" | "front_desk" },
+) {
+  const email = input.email.trim().toLowerCase();
+  const existingUser = await tx.user.findUnique({ where: { email }, include: { memberships: true } });
+  if (existingUser?.platformRole) {
+    throw conflict("Platform accounts cannot be added as clinic staff.");
+  }
+  if (existingUser && existingUser.memberships.some((m) => m.clinicId === input.clinicId)) {
+    throw conflict("This user already belongs to the clinic.");
+  }
+  await tx.invite.updateMany({
+    where: { email, clinicId: input.clinicId, acceptedAt: null, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  const token = randomToken(32);
+  const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+  const invite = await tx.invite.create({
+    data: {
+      kind: input.role === "clinic_owner" ? "clinic_owner" : "clinic_staff",
+      email,
+      name: input.name.trim(),
+      role: input.role,
+      clinicId: input.clinicId,
+      invitedByUserId: actor.id === "system" ? null : actor.id,
+      invitedByName: actor.name,
+      tokenHash: sha256(token),
+      expiresAt,
+    },
+  });
+  await audit(tx, actor, {
+    action: `Invited clinic member as ${input.role}`,
+    category: "user",
+    target: email,
+    clinicId: input.clinicId,
+    after: { email, name: invite.name, role: input.role },
+  });
+  const inviteUrl = `${baseAppUrl()}/clinic/invite/${token}`;
+  const emailLogId = await queuePlatformEmail(tx, {
+    to: email,
+    clinicId: input.clinicId,
+    template: {
+      key: "clinic_staff_invite",
+      inviterName: actor.name,
+      staffName: invite.name,
+      clinicName: input.clinicName,
+      roleLabel: ROLE_LABELS[input.role],
       inviteUrl,
       expiresDays: 7,
     },
@@ -148,7 +204,8 @@ export async function resendInviteById(tx: Tx, actor: Actor, inviteId: string) {
     target: current.email,
     clinicId: current.clinicId,
   });
-  const inviteUrl = `${baseAppUrl()}/admin/invite/${token}`;
+  const pathPrefix = current.kind === "platform" ? "/admin/invite" : "/clinic/invite";
+  const inviteUrl = `${baseAppUrl()}${pathPrefix}/${token}`;
   const emailLogId = await queuePlatformEmail(tx, {
     to: current.email,
     clinicId: current.clinicId,
@@ -162,14 +219,24 @@ export async function resendInviteById(tx: Tx, actor: Actor, inviteId: string) {
             inviteUrl,
             expiresDays: 7,
           }
-        : {
-            key: "platform_invite",
-            inviterName: actor.name,
-            inviteeName: current.name,
-            roleLabel: ROLE_LABELS[current.role as Role] ?? current.role,
-            inviteUrl,
-            expiresDays: 7,
-          },
+        : current.kind === "clinic_staff"
+          ? {
+              key: "clinic_staff_invite",
+              inviterName: actor.name,
+              staffName: current.name,
+              clinicName: current.clinic?.name ?? "Clinic",
+              roleLabel: ROLE_LABELS[current.role as Role] ?? current.role,
+              inviteUrl,
+              expiresDays: 7,
+            }
+          : {
+              key: "platform_invite",
+              inviterName: actor.name,
+              inviteeName: current.name,
+              roleLabel: ROLE_LABELS[current.role as Role] ?? current.role,
+              inviteUrl,
+              expiresDays: 7,
+            },
   });
   return { emailLogId };
 }
@@ -250,16 +317,19 @@ export async function acceptInvite(input: { token: string; password: string; nam
           },
         });
       }
-      if (inv.kind === "clinic_owner" && inv.clinicId) {
+      if ((inv.kind === "clinic_owner" || inv.kind === "clinic_staff") && inv.clinicId) {
+        const assignedRole = inv.kind === "clinic_owner" ? "clinic_owner" : inv.role;
         await tx.membership.upsert({
           where: { userId_clinicId: { userId: user.id, clinicId: inv.clinicId } },
-          create: { clinicId: inv.clinicId, userId: user.id, role: "clinic_owner" },
-          update: { role: "clinic_owner" },
+          create: { clinicId: inv.clinicId, userId: user.id, role: assignedRole, status: "active" },
+          update: { role: assignedRole, status: "active" },
         });
-        await tx.clinic.updateMany({
-          where: { id: inv.clinicId, ownerUserId: null },
-          data: { ownerUserId: user.id },
-        });
+        if (assignedRole === "clinic_owner") {
+          await tx.clinic.updateMany({
+            where: { id: inv.clinicId, ownerUserId: null },
+            data: { ownerUserId: user.id },
+          });
+        }
       }
       await tx.invite.update({ where: { id: inv.id }, data: { acceptedAt: now, userId: user.id } });
       await audit(
@@ -301,12 +371,13 @@ export async function requestPasswordReset(email: string, ip: string, opts: { ac
   const emailLogId = await withPlatform(async (tx) => {
     const token = await issueAuthResetToken(tx, user.id);
     if (opts.actor) await audit(tx, opts.actor, { action: "Sent password reset email", category: "user", target: user.email });
+    const resetPath = user.platformRole ? `/admin/reset-password/${token}` : `/clinic/reset-password/${token}`;
     return queuePlatformEmail(tx, {
       to: user.email,
       template: {
         key: "password_reset",
         recipientName: user.name,
-        resetUrl: `${baseAppUrl()}/admin/reset-password/${token}`,
+        resetUrl: `${baseAppUrl()}${resetPath}`,
         expiresMinutes: 60,
       },
     });
@@ -370,7 +441,7 @@ export async function changePassword(
       template: {
         key: "password_changed",
         recipientName: user.name,
-        accountUrl: `${baseAppUrl()}/admin/account`,
+        accountUrl: user.platformRole ? `${baseAppUrl()}/admin/account` : `${baseAppUrl()}/clinic`,
         changedAt: now.toISOString(),
       },
     });
@@ -465,6 +536,43 @@ export async function adminResetTwoFactor(targetUserId: string, actor: Actor) {
         recipientName: user.name,
         resetByName: actor.name,
         loginUrl: `${baseAppUrl()}/admin/login`,
+      },
+    });
+  });
+
+  await revokeAllSessions(targetUserId);
+  await dispatchEmailJobs([emailLogId]);
+}
+
+export async function clinicResetMemberTwoFactor(clinicId: string, targetUserId: string, actor: Actor) {
+  const m = await withPlatform((tx) =>
+    tx.membership.findUnique({ where: { userId_clinicId: { userId: targetUserId, clinicId } }, include: { user: true } }),
+  );
+  if (!m) throw notFound("Clinic team member");
+  if (m.user.platformRole) throw forbidden("Platform team members must be managed by Super Admin.");
+
+  const emailLogId = await withPlatform(async (tx) => {
+    await tx.user.update({
+      where: { id: targetUserId },
+      data: { twoFactor: false, forceTwoFactor: true, totpSecretEnc: null },
+    });
+    await tx.recoveryCode.deleteMany({ where: { userId: targetUserId } });
+    await audit(tx, actor, {
+      action: "Reset team member 2FA",
+      category: "security",
+      target: `${m.user.name} (${m.user.email})`,
+      clinicId,
+      before: { twoFactor: m.user.twoFactor },
+      after: { twoFactor: false, forceTwoFactor: true },
+    });
+    return queuePlatformEmail(tx, {
+      to: m.user.email,
+      clinicId,
+      template: {
+        key: "two_factor_reset",
+        recipientName: m.user.name,
+        resetByName: actor.name,
+        loginUrl: `${baseAppUrl()}/clinic/login`,
       },
     });
   });

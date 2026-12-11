@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ShieldAlert, UserCog } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { qk, useApiMutation } from "@/lib/api/session";
@@ -23,13 +25,20 @@ export default function AdminImpersonationPage() {
 }
 
 function ImpersonationContent() {
+  const router = useRouter();
   const q = useAdminImpersonation();
   const [clinicId, setClinicId] = useState("");
   const [reason, setReason] = useState("");
 
   const startMut = useApiMutation(
-    () => api("/api/admin/impersonation", { method: "POST", body: { clinicId, reason } }),
-    { invalidate: [qk.me, qk.admin("impersonation"), qk.admin("audit")], success: "Impersonation session started" },
+    () => api<{ ok: boolean; clinicId: string; clinicSlug: string }>("/api/admin/impersonation", { method: "POST", body: { clinicId, reason } }),
+    {
+      invalidate: [qk.me, qk.admin("impersonation"), qk.admin("audit")],
+      success: "Read-only impersonation session started",
+      onSuccess: (res) => {
+        if (res.clinicSlug) router.push(`/clinic/${res.clinicSlug}`);
+      },
+    },
   );
 
   const stopMut = useApiMutation(
@@ -58,9 +67,16 @@ function ImpersonationContent() {
               <p className="text-xs">Reason: {active.reason} | Expires: {new Date(active.expiresAt).toLocaleTimeString()}</p>
             </div>
           </div>
-          <Button variant="destructive" size="sm" onClick={() => stopMut.mutate()} disabled={stopMut.isPending}>
-            Exit impersonation
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {active.clinicSlug && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/clinic/${active.clinicSlug}`}>Open clinic view</Link>
+              </Button>
+            )}
+            <Button variant="destructive" size="sm" onClick={() => stopMut.mutate()} disabled={stopMut.isPending}>
+              Exit impersonation
+            </Button>
+          </div>
         </div>
       )}
 

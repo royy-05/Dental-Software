@@ -10,8 +10,22 @@ export const GET = handler(
     const { user, clinics } = await withPlatform(async (tx) => {
       const user = await tx.user.findUniqueOrThrow({ where: { id: auth.userId }, include: { memberships: true } });
       const clinics = await tx.clinic.findMany({
-        where: { deletedAt: null, ...(auth.platformRole ? {} : { id: { in: auth.memberships.map((m) => m.clinicId) } }) },
-        select: { id: true, name: true, slug: true, specialty: true, status: true },
+        where: {
+          deletedAt: null,
+          status: { not: "suspended" },
+          ...(auth.platformRole ? {} : { id: { in: auth.memberships.map((m) => m.clinicId) } }),
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          specialty: true,
+          status: true,
+          country: true,
+          currency: true,
+          timeZone: true,
+          logoUrl: true,
+        },
         orderBy: { name: "asc" },
       });
       return { user, clinics };
