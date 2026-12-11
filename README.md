@@ -146,7 +146,17 @@ npm run db:reset
 - `/admin/*` : 13-tab Super Admin Portal + `/admin/account` profile menu
 - `/clinic/login`, `/clinic/invite/[token]`, `/clinic/forgot-password`, `/clinic/reset-password/[token]` : Clinic staff authentication, invite activation & mandatory 2FA setup
 - `/clinic`, `/clinic/[slug]/*` : 14-tab Clinic Dashboard + `/clinic/[slug]/account` (requires active clinic membership or audited read-only impersonation)
-- `/book/*`, `/embed-demo`, `/api/public/*` : Patient booking widget and website embed routes remain feature-gated in `src/lib/features.ts` (return 404 until the widget phase)
+- `/book/[slug]` & `/book/[slug]/manage/[token]` : Public SEO clinic profile, online booking flow, and patient manage/reschedule/cancel flow
+- `/widget/[slug]` & `/embed.js` : Embeddable booking widget (inline, popup trigger, and floating button modes) restricted to configured HTTPS `allowedOrigins` + `EMBED_ALLOWED_ORIGINS`
+- `/embed-demo` : Non-production internal embed test harness (returns 404 when `NODE_ENV=production`)
+
+## Testing Online Booking & Website Embedding Locally
+
+1. Ensure the clinic has at least one active **Location**, one active online **Provider** with **Schedule** hours, and one linked active **Visit reason**, and enable the widget under **Clinic -> Booking widget**.
+2. Visit `http://localhost:3000/book/<slug>` to view the public clinic profile and book an appointment.
+3. On the Email Verification step, check the `npm run dev` / `npm run worker` terminal output (when `SMTP_HOST` is blank) for the 6-digit verification code email (`booking_verification_code`).
+4. Once confirmed, inspect the console terminal for the confirmation email (`booking_confirmed` or `booking_pending`, including an `appointment.ics` attachment when confirmed) containing your private `/book/<slug>/manage/<token>` link.
+5. Open the manage link to reschedule or cancel within the clinic's cutoff window, and visit `/embed-demo` (non-production only) to test `/embed.js` across inline, popup, and floating button modes.
 
 ## Clinic Onboarding & Testing Flow (Console Email Driver)
 

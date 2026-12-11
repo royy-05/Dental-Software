@@ -116,6 +116,23 @@ All `/api/clinics/:clinicId/*` endpoints require `FEATURES.clinicPanel=true`, ac
 | GET, POST | `/api/clinics/:clinicId/tickets` | `support:raise` | No | Clinic support tickets (excludes internal admin notes) & raise new ticket |
 | POST | `/api/clinics/:clinicId/tickets/:id/messages` | `support:raise` | No | Reply to support ticket thread |
 
-## Feature-Gated Public Widget Routes (404 Until Next Phase)
+## Public Patient Booking & Manage Routes (`/api/public/*`)
 
-`/api/public/*` routes, `/book/*` pages, and `/embed-demo` require `FEATURES.patientWidget=true` (and `FEATURES.embedDemo=true`) in `src/lib/features.ts`; they remain disabled (`false`) and return HTTP 404 until the patient widget phase.
+All `/api/public/*` routes run without a login session, enforce Zod validation, Postgres IP/clinic/email rate limits, and run inside `withTenant(clinicId, ...)` RLS scope once the slug or hashed token resolves. Manage links never appear in HTTP booking responses (delivered via email only).
+
+| Method | Path | Rate Limit | Summary |
+| --- | --- | --- | --- |
+| GET | `/api/public/clinics/:slug` | `publicReadPerIp` | Public clinic profile, active locations/reasons/providers/insurances & live readiness status |
+| GET | `/api/public/clinics/:slug/origins` | `publicReadPerIp` | Allowed frame-ancestor origins list used by middleware CSP for `/widget/:slug` |
+| GET | `/api/public/clinics/:slug/availability` | `publicReadPerIp` | Day slot counts map (`reasonId`, `locationId?`, `providerId` or `any`, `from`, `days`) |
+| GET | `/api/public/clinics/:slug/slots` | `publicReadPerIp` | Open time slots on one date in clinic TZ |
+| POST, DELETE | `/api/public/clinics/:slug/holds` | `publicHoldPerIp` | Reserve a 5-minute slot hold (assigns provider if `any`) or release early |
+| POST | `/api/public/clinics/:slug/verify/send` | 20/IP/hr, 5/email/hr, 60s wait | Email a 6-digit HMAC-hashed verification code (`booking_verification_code`) |
+| POST | `/api/public/clinics/:slug/verify/confirm` | `publicHoldPerIp` | Verify 6-digit code (max 5 attempts, 10m expiry) and bind verification to session for 30m |
+| POST | `/api/public/clinics/:slug/bookings` | `publicBookingPerIp` + 120/clinic/hr | Idempotent transactional booking (honeypot, verified session, hold/slot lock, consent, `.ics` + clinic alerts) |
+| GET | `/api/public/manage/:token` | `manageLinkPerIp` | Manage-booking view for single active hashed `ManageToken` (valid until appointment end) |
+| GET | `/api/public/manage/:token/availability` | `manageLinkPerIp` | Open days for patient reschedule (excludes current appointment) |
+| GET | `/api/public/manage/:token/slots` | `manageLinkPerIp` | Open time slots for patient reschedule |
+| POST | `/api/public/manage/:token/reschedule` | `manageLinkPerIp` | Reschedule within cutoff window, reissue single active token, email patient (`.ics`) & clinic |
+| POST | `/api/public/manage/:token/cancel` | `manageLinkPerIp` | Cancel within cutoff window, revoke token, cancel pending reminders, email patient & clinic |
+| GET | `/api/public/demo-clinics` | `publicReadPerIp` | Non-production (`NODE_ENV !== "production"`) active clinic list for `/embed-demo` |

@@ -264,19 +264,37 @@ export function useInsurances() {
 
 export interface ClinicWidgetResponse {
   widgetLive: boolean;
+  bookingPageLive: boolean;
+  setupChecks: {
+    clinicActive: boolean;
+    hasLocation: boolean;
+    hasProviderWithHours: boolean;
+    hasLinkedReason: boolean;
+    widgetEnabled: boolean;
+    bookingPageEnabled: boolean;
+  };
   slug: string;
   bookingUrl: string;
-  scriptTag: string;
+  widgetPreviewUrl: string;
+  inlineScript: string;
+  popupScript: string;
+  buttonScript: string;
   primaryColor: string;
   logoUrl: string;
   welcomeText: string;
+  aboutText: string;
   minNoticeHours: number;
   bookingWindowDays: number;
   autoConfirm: boolean;
   allowNewPatients: boolean;
   requireInsurance: boolean;
   policyText: string;
-  cancellationWindowHours: number;
+  cutoffHours: number;
+  bookingPageEnabled: boolean;
+  widgetEnabled: boolean;
+  showPrices: boolean;
+  showBios: boolean;
+  allowedOrigins: string[];
 }
 
 export function useWidgetSettings() {

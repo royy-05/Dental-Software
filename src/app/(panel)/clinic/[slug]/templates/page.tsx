@@ -19,21 +19,29 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 const LABELS: Record<string, string> = {
-  booked_new: "Booking confirmation",
-  booking_request: "Pending approval",
-  rescheduled: "Reschedule",
-  cancelled: "Cancellation",
-  reminder_24h: "Reminder (24h before)",
+  booking_verification_code: "Email verification code",
+  booking_confirmed: "Booking confirmed",
+  booking_pending: "Booking pending approval",
+  booking_approved: "Booking approved",
+  booking_rescheduled: "Booking rescheduled",
+  booking_cancelled: "Booking cancelled",
+  booking_reminder: "Reminder (24h before)",
+  clinic_new_booking: "Clinic new booking alert",
+  clinic_booking_changed: "Clinic change / cancel alert",
 };
 
 const VARIABLES = [
   "{{patient_name}}",
+  "{{clinic_name}}",
+  "{{reason}}",
   "{{date}}",
   "{{time}}",
   "{{provider}}",
   "{{location}}",
   "{{manage_link}}",
-  "{{clinic_name}}",
+  "{{dashboard_link}}",
+  "{{code}}",
+  "{{change_summary}}",
 ];
 
 export default function ClinicTemplatesPage() {
@@ -84,12 +92,16 @@ function TemplatesContent() {
 
   const sampleVars: Record<string, string> = {
     patient_name: "Alex Patient",
+    clinic_name: clinicName,
+    reason: "Dental Consultation",
     date: "Mon, Nov 16, 2026",
     time: "10:00",
     provider: "Dr. Amina Al Mansoor",
     location: "Main Clinic Branch",
-    manage_link: "https://example.com/manage/sample",
-    clinic_name: clinicName,
+    manage_link: "https://example.com/book/clinic/manage/sample",
+    dashboard_link: "https://example.com/clinic/clinic/appointments",
+    code: "482913",
+    change_summary: "Rescheduled to Mon, Nov 16 at 10:00",
   };
 
   if (tplQ.isLoading) return <LoadingState label="Loading email templates..." />;
