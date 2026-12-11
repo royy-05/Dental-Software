@@ -70,6 +70,11 @@ function TeamContent() {
     { invalidate: [qk.clinicRes(clinicId, "users")], success: "Team member updated" },
   );
 
+  const removeMember = useApiMutation(
+    (userId: string) => api(`/api/clinics/${clinicId}/users/${userId}`, { method: "DELETE" }),
+    { invalidate: [qk.clinicRes(clinicId, "users")], success: "Team member removed from clinic" },
+  );
+
   const reset2fa = useApiMutation(
     (userId: string) => api(`/api/clinics/${clinicId}/users/${userId}/reset-2fa`, { method: "POST" }),
     { invalidate: [qk.clinicRes(clinicId, "users")], success: "Member 2FA reset (re-setup required on next sign-in)" },
@@ -147,7 +152,11 @@ function TeamContent() {
                   {members.map((m) => {
                     const isSelf = m.id === me?.user.id;
                     const memberActive = m.membershipStatus ? m.membershipStatus === "active" : m.active;
-                    const disableRoleEdit = isSelf || (m.role === "clinic_owner" && !isOwner);
+                    const activeOwnerCount = members.filter(
+                      (x) => x.role === "clinic_owner" && (x.membershipStatus ? x.membershipStatus === "active" : x.active) && x.active,
+                    ).length;
+                    const isLastActiveOwner = m.role === "clinic_owner" && memberActive && m.active && activeOwnerCount <= 1;
+                    const disableRoleEdit = isSelf || isLastActiveOwner || (m.role === "clinic_owner" && !isOwner);
                     return (
                       <TableRow key={m.id}>
                         <TableCell>
@@ -165,6 +174,7 @@ function TeamContent() {
                             onChange={(e) => patchMember.mutate({ userId: m.id, role: e.target.value as Role })}
                             className="h-8 rounded-md border border-input bg-background px-2 text-xs disabled:opacity-60"
                             aria-label={`Role for ${m.name}`}
+                            title={isLastActiveOwner ? "Last active owner cannot be demoted" : undefined}
                           >
                             {isOwner && <option value="clinic_owner">Clinic Owner</option>}
                             {m.role === "clinic_owner" && !isOwner && <option value="clinic_owner">Clinic Owner</option>}
@@ -180,6 +190,7 @@ function TeamContent() {
                             <Badge variant={m.twoFactor ? "outline" : "warning"}>
                               {m.twoFactor ? "2FA on" : "2FA pending"}
                             </Badge>
+                            {isLastActiveOwner && <Badge variant="secondary">Last active owner</Badge>}
                           </div>
                         </TableCell>
                         <TableCell className="hidden md:table-cell text-xs text-muted-foreground">
@@ -199,17 +210,31 @@ function TeamContent() {
                                 Reset 2FA
                               </Button>
                             )}
-                            {!disableRoleEdit && (
-                              <Button
-                                size="sm"
-                                variant={memberActive ? "ghost" : "outline"}
-                                className={memberActive ? "text-destructive hover:text-destructive" : ""}
-                                onClick={() => patchMember.mutate({ userId: m.id, active: !memberActive })}
-                                disabled={patchMember.isPending}
-                              >
-                                <ShieldOff className="mr-1 h-3.5 w-3.5" />
-                                {memberActive ? "Deactivate" : "Reactivate"}
-                              </Button>
+                            {!isSelf && (isOwner || m.role !== "clinic_owner") && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant={memberActive ? "ghost" : "outline"}
+                                  className={memberActive ? "text-destructive hover:text-destructive" : ""}
+                                  onClick={() => patchMember.mutate({ userId: m.id, active: !memberActive })}
+                                  disabled={patchMember.isPending || isLastActiveOwner}
+                                  title={isLastActiveOwner ? "Last active owner cannot be deactivated" : undefined}
+                                >
+                                  <ShieldOff className="mr-1 h-3.5 w-3.5" />
+                                  {memberActive ? "Deactivate" : "Reactivate"}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-destructive hover:text-destructive"
+                                  onClick={() => removeMember.mutate(m.id)}
+                                  disabled={removeMember.isPending || isLastActiveOwner}
+                                  title={isLastActiveOwner ? "Last active owner cannot be removed" : "Remove from clinic"}
+                                  aria-label={`Remove ${m.name}`}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </>
                             )}
                           </div>
                         </TableCell>
