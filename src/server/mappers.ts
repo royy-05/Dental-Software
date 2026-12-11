@@ -394,6 +394,7 @@ export function toAppointment(a: AppointmentRow, token = ""): Appointment {
     files: a.files as Appointment["files"],
     source: a.source as Appointment["source"],
     referrerId: opt(a.referrerId),
+    referrerDomain: opt(a.referrerDomain),
     utm: Object.fromEntries(Object.entries(utm).filter(([, v]) => v !== undefined)),
     gclid: opt(a.gclid),
     fbclid: opt(a.fbclid),

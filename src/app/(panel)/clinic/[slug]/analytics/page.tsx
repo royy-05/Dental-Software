@@ -136,7 +136,13 @@ function AnalyticsContent() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={bySource}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E5E1" />
-                  <XAxis dataKey="source" tick={{ fontSize: 12 }} />
+                  <XAxis
+                    dataKey="source"
+                    tick={{ fontSize: 12 }}
+                    tickFormatter={(v) =>
+                      v === "widget" ? "Booking widget" : v === "booking_page" ? "Booking page" : v === "manual" ? "Manual" : String(v)
+                    }
+                  />
                   <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                   <Tooltip />
                   <Bar dataKey="count" name="Bookings" fill="#0D4F4B" radius={[4, 4, 0, 0]} />

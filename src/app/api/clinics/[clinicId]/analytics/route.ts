@@ -37,7 +37,8 @@ export const GET = handler(
       ]);
 
       const normStatus = (s: string) => (s === "unconfirmed" ? "pending" : s === "complete" ? "completed" : s);
-      const normSource = (s: string) => (s === "staff" ? "manual" : s === "website" ? "widget" : "booking_page");
+      const normSource = (s: string) =>
+        s === "staff" || s === "manual" ? "manual" : s === "widget" || s === "website" ? "widget" : "booking_page";
 
       const byStatusMap = new Map<string, number>();
       const bySourceMap = new Map<string, number>();

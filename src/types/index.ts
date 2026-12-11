@@ -309,7 +309,7 @@ export interface Referrer {
   redirectUrl?: string;
 }
 
-export type Source = ReferrerSourceType | "direct" | "staff";
+export type Source = ReferrerSourceType | "direct" | "staff" | "widget" | "booking_page" | "manual";
 export const SOURCE_LABELS: Record<Source, string> = {
   google_ads: "Google Ads",
   gbp: "Google Business Profile",
@@ -317,7 +317,10 @@ export const SOURCE_LABELS: Record<Source, string> = {
   website: "Website",
   custom: "Custom referrer",
   direct: "Direct link",
-  staff: "Staff (manual)",
+  staff: "Manual",
+  manual: "Manual",
+  widget: "Booking widget",
+  booking_page: "Booking page",
 };
 
 // ---------- Step & form builder (section 4) ----------
@@ -517,6 +520,7 @@ export interface Appointment {
   files: { name: string; size: number }[];
   source: Source;
   referrerId?: string;
+  referrerDomain?: string;
   utm: UtmTags;
   gclid?: string;
   fbclid?: string;

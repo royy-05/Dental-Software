@@ -29,7 +29,7 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { STATUS_LABELS, type Appointment, type AppointmentStatus } from "@/types";
+import { SOURCE_LABELS, STATUS_LABELS, type Appointment, type AppointmentStatus } from "@/types";
 import { toWall } from "@/lib/time";
 
 const STATUS_BADGE: Record<string, "default" | "success" | "warning" | "danger" | "info" | "muted"> = {
@@ -588,6 +588,30 @@ function AppointmentsContent() {
                   <p className="text-xs text-muted-foreground">Location</p>
                   <p className="font-medium">{locationName(detailQ.data.locationId)}</p>
                 </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Source</p>
+                  <p className="font-medium">{SOURCE_LABELS[detailQ.data.source] ?? detailQ.data.source}</p>
+                </div>
+                {detailQ.data.referrerDomain && (
+                  <div>
+                    <p className="text-xs text-muted-foreground">Referrer domain</p>
+                    <p className="font-medium truncate">{detailQ.data.referrerDomain}</p>
+                  </div>
+                )}
+                {(detailQ.data.utm?.source || detailQ.data.utm?.medium || detailQ.data.utm?.campaign) && (
+                  <div className="col-span-2 pt-1 border-t">
+                    <p className="text-xs text-muted-foreground">Campaign tracking</p>
+                    <p className="text-xs font-mono">
+                      {[
+                        detailQ.data.utm?.source ? `utm_source=${detailQ.data.utm.source}` : null,
+                        detailQ.data.utm?.medium ? `utm_medium=${detailQ.data.utm.medium}` : null,
+                        detailQ.data.utm?.campaign ? `utm_campaign=${detailQ.data.utm.campaign}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" | ")}
+                    </p>
+                  </div>
+                )}
               </div>
 
               {canManage && (

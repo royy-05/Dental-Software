@@ -52,7 +52,7 @@ export const POST = handler(
   { summary: "Manual (walk-in / phone) appointment booking under clinic booking lock", access: { kind: "clinic", permission: "appointments:manage" }, body: staffBody },
   async ({ clinicId, body, actor }) => {
     const r = await withTenant(clinicId, (tx) =>
-      createBooking(tx, clinicId, { ...body, source: "staff", utm: {}, bookedBy: "staff", consent: { ip: "staff-entered" } }, actor),
+      createBooking(tx, clinicId, { ...body, source: "manual", utm: {}, bookedBy: "staff", consent: { ip: "staff-entered" } }, actor),
     );
     await enqueueMessages(r.jobs);
     return r.appointment;

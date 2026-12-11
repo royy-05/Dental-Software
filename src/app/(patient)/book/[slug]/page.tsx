@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { FEATURES } from "@/lib/features";
 import { publicBundleForSlug } from "@/server/services/public";
@@ -51,6 +52,18 @@ export default async function PublicBookingPage({
   }
 
   const pickStr = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
+  let referrerDomain = pickStr(sp.ref);
+  if (!referrerDomain) {
+    const hdrs = await headers();
+    const refHeader = hdrs.get("referer");
+    if (refHeader) {
+      try {
+        referrerDomain = new URL(refHeader).hostname;
+      } catch {
+        // ignore malformed referer
+      }
+    }
+  }
   const baseUrl = (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
   const primaryLoc = res.locations[0];
   const dayCodes = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
@@ -88,7 +101,7 @@ export default async function PublicBookingPage({
         bundle={res}
         locale="en"
         tracking={{
-          referrerDomain: pickStr(sp.ref),
+          referrerDomain,
           utm: {
             source: pickStr(sp.utm_source),
             medium: pickStr(sp.utm_medium),
