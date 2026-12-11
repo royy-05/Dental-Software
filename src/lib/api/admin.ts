@@ -2,7 +2,7 @@
 
 /** Super admin panel data hooks (TanStack Query over /api/admin/...). */
 import { useQuery } from "@tanstack/react-query";
-import type { AuditEntry, Clinic, ClinicGroup, Invoice, Plan } from "@/types";
+import type { AuditEntry, Clinic, ClinicGroup, FeatureKey, Invoice, Plan, User } from "@/types";
 import type { PlatformPermission } from "@/lib/permissions";
 import { api } from "./client";
 import { qk } from "./session";

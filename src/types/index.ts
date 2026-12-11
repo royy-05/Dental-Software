@@ -267,6 +267,7 @@ export interface Provider {
   bio: string;
   languages?: string[];
   weeklyHours: WeeklyHours;
+  hours?: { id?: string; locationId?: string | null; weekday: number; start: string; end: string; enabled: boolean }[];
   breaks: Break[];
   timeOff: TimeOff[];
   locationIds?: string[];
@@ -287,6 +288,11 @@ export interface Operatory {
 }
 
 export type NetworkStatus = "in_network" | "out_of_network" | "not_accepted";
+export const NETWORK_LABELS: Record<NetworkStatus, string> = {
+  in_network: "In-network",
+  out_of_network: "Out-of-network",
+  not_accepted: "Not accepted",
+};
 export interface InsuranceCarrier {
   id: string;
   name: string;

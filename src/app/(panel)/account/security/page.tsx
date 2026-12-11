@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
 import { toast } from "sonner";
 import { ShieldCheck } from "lucide-react";
 import { api, errorMessage } from "@/lib/api/client";
@@ -16,7 +16,7 @@ import { LoadingState } from "@/components/shared/states";
 import { SetPasswordForm } from "@/components/shared/set-password-form";
 
 /** Own account: 2FA enrolment (required for platform users) and password change. */
-export default function AccountSecurityPage() {
+function AccountSecurityContent() {
   const me = useMe();
   const qc = useQueryClient();
   const params = useSearchParams();
@@ -94,5 +94,13 @@ export default function AccountSecurityPage() {
         </Card>
       )}
     </main>
+  );
+}
+
+export default function AccountSecurityPage() {
+  return (
+    <Suspense fallback={<LoadingState className="mx-auto max-w-xl pt-16" />}>
+      <AccountSecurityContent />
+    </Suspense>
   );
 }

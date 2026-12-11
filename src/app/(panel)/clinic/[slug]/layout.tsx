@@ -22,10 +22,10 @@ export default async function ClinicSlugLayout({
   return (
     <ClinicShell
       clinic={{
-        clinicId: resolved.clinicId,
-        slug: resolved.slug,
-        clinicName: resolved.clinicName,
-        role: resolved.role,
+        clinicId: resolved.data.clinic.id,
+        slug: resolved.data.clinic.slug,
+        clinicName: resolved.data.clinic.name,
+        role: resolved.data.role,
       }}
     >
       {children}

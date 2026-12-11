@@ -47,11 +47,7 @@ export const GET = handler(
         }),
       ]);
 
-      const providersWithHours = activeProviders.filter((p) => {
-        if (p.hours.length > 0) return true;
-        const wh = (p.weeklyHours as Record<string, { enabled?: boolean }> | null) ?? {};
-        return Object.values(wh).some((d) => !!d?.enabled);
-      });
+      const providersWithHours = activeProviders.filter((p) => p.hours.length > 0);
       const validProviderIds = new Set(providersWithHours.map((p) => p.id));
       const hasLinkedReason = activeReasons.some((r) => r.providers.some((rp) => validProviderIds.has(rp.providerId)));
 

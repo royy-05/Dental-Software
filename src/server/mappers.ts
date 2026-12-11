@@ -273,6 +273,7 @@ export function toProvider(p: ProviderRow): Provider {
     bio: p.bio,
     languages: p.languages ?? [],
     weeklyHours,
+    hours: p.hours.map((h) => ({ id: h.id, locationId: h.locationId, weekday: h.weekday, start: h.start, end: h.end, enabled: h.enabled })),
     breaks: p.breaks.map((b): Break => ({ id: b.id, weekday: b.weekday === null ? "all" : (b.weekday as Weekday), start: b.start, end: b.end, label: b.label })),
     timeOff: p.timeOff.map((t): TimeOff => ({ id: t.id, start: dbToDay(t.start), end: dbToDay(t.end), reason: t.reason })).sort((a, b) => a.start.localeCompare(b.start)),
     locationIds: (p.locations ?? []).map((l) => l.locationId),

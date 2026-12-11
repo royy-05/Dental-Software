@@ -18,8 +18,9 @@ export default async function WidgetSlugPage({
   const sp = await searchParams;
   const res = await publicBundleForSlug(slug, "widget").catch(() => null);
   if (!res) notFound();
-  if ("kind" in res && res.kind === "redirect") {
-    redirect(`/widget/${res.currentSlug}`);
+  if ("kind" in res) {
+    if (res.kind === "redirect") redirect(`/widget/${res.currentSlug}`);
+    notFound();
   }
 
   const pickStr = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);

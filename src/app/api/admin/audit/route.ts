@@ -49,11 +49,9 @@ export const GET = handler(
 
       const [total, rows] = await Promise.all([
         tx.auditLog.count({ where }),
-        tx.auditLog.findMany({
-          where,
-          orderBy: { at: "desc" },
-          ...(query.format === "csv" ? { take: 5000 } : { skip: (query.page - 1) * query.limit, take: query.limit }),
-        }),
+        query.format === "csv"
+          ? tx.auditLog.findMany({ where, orderBy: { at: "desc" }, take: 5000 })
+          : tx.auditLog.findMany({ where, orderBy: { at: "desc" }, skip: (query.page - 1) * query.limit, take: query.limit }),
       ]);
 
       const items = rows.map(toAudit);

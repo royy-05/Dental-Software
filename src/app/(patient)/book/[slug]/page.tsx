@@ -11,7 +11,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!FEATURES.bookingPage) return {};
   const { slug } = await params;
   const res = await publicBundleForSlug(slug, "booking_page").catch(() => null);
-  if (!res || ("kind" in res && res.kind === "redirect")) return {};
+  if (!res || "kind" in res) return {};
 
   const baseUrl = (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
   const canonical = `${baseUrl}/book/${res.clinic.slug}`;
@@ -47,8 +47,9 @@ export default async function PublicBookingPage({
   const sp = await searchParams;
   const res = await publicBundleForSlug(slug, "booking_page").catch(() => null);
   if (!res) notFound();
-  if ("kind" in res && res.kind === "redirect") {
-    redirect(`/book/${res.currentSlug}`);
+  if ("kind" in res) {
+    if (res.kind === "redirect") redirect(`/book/${res.currentSlug}`);
+    notFound();
   }
 
   const pickStr = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
@@ -67,7 +68,7 @@ export default async function PublicBookingPage({
   const baseUrl = (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
   const primaryLoc = res.locations[0];
   const dayCodes = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-  const openingHours = Object.entries(res.clinic.hours)
+  const openingHours = (Object.entries(res.clinic.hours) as [string, { enabled: boolean; start: string; end: string }][])
     .filter(([, h]) => h?.enabled)
     .map(([day, h]) => `${dayCodes[Number(day)] ?? "Mo"} ${h.start}-${h.end}`);
 

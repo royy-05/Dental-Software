@@ -25,7 +25,6 @@ export const GET = handler(
             where: { active: true, showOnline: true },
             select: {
               id: true,
-              weeklyHours: true,
               hours: { where: { enabled: true }, select: { id: true } },
             },
           },
@@ -44,15 +43,7 @@ export const GET = handler(
 
     const liveClinics = rows
       .filter((c) => {
-        const validProviderIds = new Set(
-          c.providers
-            .filter((p) => {
-              if (p.hours.length > 0) return true;
-              const wh = (p.weeklyHours as Record<string, { enabled?: boolean }> | null) ?? {};
-              return Object.values(wh).some((d) => !!d?.enabled);
-            })
-            .map((p) => p.id),
-        );
+        const validProviderIds = new Set(c.providers.filter((p) => p.hours.length > 0).map((p) => p.id));
         return validProviderIds.size > 0 && c.reasons.some((r) => r.providers.some((rp) => validProviderIds.has(rp.providerId)));
       })
       .map((c) => ({ slug: c.slug, name: c.name }));

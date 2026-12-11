@@ -22,10 +22,13 @@ export const GET = handler(
         publishedFlow(tx, clinicId),
       ]);
 
+      const rules = flow?.rules ?? { slotInterval: 15, bufferMinutes: 0, minNoticeHours: 2, bookingWindowDays: 60, dailyCap: 0, cancellationWindowHours: 24, acceptingPatients: true, pausedMessage: "" };
+
       return {
         timeZone: clinic.timeZone,
         clinicHours: clinic.hours,
-        rules: flow?.rules ?? { slotInterval: 15, bufferMinutes: 0, minNoticeHours: 2, bookingWindowDays: 60, dailyCap: 0, cancellationWindowHours: 24, acceptingPatients: true, pausedMessage: "" },
+        settings: { slotInterval: rules.slotInterval ?? 15, bufferMinutes: rules.bufferMinutes ?? 0 },
+        rules,
         locations: locations.map(toLocation),
         providers: providers.map(toProvider),
         reasons: reasons.map(toReason),

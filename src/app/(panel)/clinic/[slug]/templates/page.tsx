@@ -60,7 +60,7 @@ function TemplatesContent() {
   const [body, setBody] = useState("");
   const [enabled, setEnabled] = useState(true);
 
-  const list = tplQ.data ?? [];
+  const list = useMemo(() => tplQ.data ?? [], [tplQ.data]);
   const activeTpl = useMemo(() => list.find((t) => t.id === selectedId) ?? list[0], [list, selectedId]);
 
   useEffect(() => {

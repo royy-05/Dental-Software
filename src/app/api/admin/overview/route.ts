@@ -19,6 +19,8 @@ export const GET = handler(
         queuedEmails,
         failedEmails24h,
         sentEmails24h,
+        openTickets,
+        platformSettingRow,
         currentUser,
         recentAuditRows,
       ] = await Promise.all([
@@ -29,6 +31,8 @@ export const GET = handler(
         tx.emailLog.count({ where: { status: "queued" } }),
         tx.emailLog.count({ where: { status: "failed", createdAt: { gte: yesterday } } }),
         tx.emailLog.count({ where: { status: "sent", sentAt: { gte: yesterday } } }),
+        tx.ticket.count({ where: { status: { in: ["open", "in_progress"] } } }),
+        tx.platformSetting.findUnique({ where: { id: "platform" } }),
         tx.user.findUnique({ where: { id: auth.userId }, select: { twoFactor: true } }),
         can(role, "audit:read")
           ? tx.auditLog.findMany({ orderBy: { at: "desc" }, take: 10 })
@@ -38,6 +42,7 @@ export const GET = handler(
       const live = clinicRows.filter((c) => !c.deletedAt);
       const countStatus = (s: string) => live.filter((c) => c.status === s).length;
       const smtp = smtpStatus();
+      const platformVal = (platformSettingRow?.value as { maintenanceMode?: boolean } | null) ?? {};
 
       return {
         clinics: {
@@ -60,6 +65,13 @@ export const GET = handler(
           sentLast24h: sentEmails24h,
           smtpConfigured: smtp.configured,
         },
+        clinicsByStatus: { total: live.length, active: countStatus("active"), trial: countStatus("trial"), paused: countStatus("paused"), suspended: countStatus("suspended"), deleted: clinicRows.length - live.length },
+        platformUsers: activePlatformUsers,
+        pendingInvites,
+        queuedEmails,
+        failedEmailsLast24h: failedEmails24h,
+        openTickets,
+        maintenanceMode: !!platformVal.maintenanceMode,
         setupChecklist: {
           smtpConfigured: smtp.configured,
           twoFactorEnabled: !!currentUser?.twoFactor,

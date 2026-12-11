@@ -238,7 +238,7 @@ export async function resendInviteById(tx: Tx, actor: Actor, inviteId: string) {
               expiresDays: 7,
             },
   });
-  return { emailLogId };
+  return { emailLogId, inviteId: current.id, email: current.email, expiresAt };
 }
 
 export async function revokeInviteById(tx: Tx, actor: Actor, inviteId: string) {

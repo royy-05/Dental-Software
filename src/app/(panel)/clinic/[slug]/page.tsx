@@ -93,7 +93,7 @@ function OverviewContent() {
           <Card className="border-[#E2E5E1]">
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base">Today's schedule</CardTitle>
+                <CardTitle className="text-base">Today&apos;s schedule</CardTitle>
                 <CardDescription>Appointments scheduled for {q.data.todayKey}.</CardDescription>
               </div>
               <Button asChild variant="outline" size="sm">

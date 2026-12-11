@@ -27,7 +27,7 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
       ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
       ...(opts.background ? { "x-kivi-background": "1" } : {}),
     },
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    body: opts.body !== undefined ? (typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body)) : undefined,
     credentials: "same-origin",
     signal: opts.signal,
     cache: "no-store",

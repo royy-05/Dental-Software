@@ -1,7 +1,7 @@
 import { handler } from "@/server/http";
 import { withTenant } from "@/server/db";
 import { nowInZone, toWall } from "@/lib/time";
-import { dbToWall } from "@/server/mappers";
+import { appointmentInclude, toAppointment } from "@/server/mappers";
 import { addDays } from "date-fns";
 
 export const GET = handler(
@@ -44,13 +44,13 @@ export const GET = handler(
         }),
         tx.appointment.findMany({
           where: { status: "cancelled" },
-          include: { patient: { select: { firstName: true, lastName: true } } },
+          include: appointmentInclude,
           orderBy: { start: "desc" },
           take: 5,
         }),
         tx.appointment.findMany({
           where: { start: { gte: todayStart, lte: todayEnd }, status: { notIn: ["cancelled", "declined"] } },
-          include: { patient: { select: { firstName: true, lastName: true, phone: true } } },
+          include: appointmentInclude,
           orderBy: { start: "asc" },
           take: 8,
         }),
@@ -75,7 +75,7 @@ export const GET = handler(
       ];
 
       return {
-        clinic: { name: clinic.name, slug: clinic.slug, timeZone: clinic.timeZone, currency: clinic.currency },
+        clinic: { id: clinic.id, name: clinic.name, slug: clinic.slug, timeZone: clinic.timeZone, currency: clinic.currency, country: clinic.country },
         todayKey,
         counts: {
           today: todayCount,
@@ -83,19 +83,8 @@ export const GET = handler(
           pendingApprovals: pendingCount,
           recentCancellations: recentCancellations.length,
         },
-        upcomingToday: upcomingToday.map((a) => ({
-          id: a.id,
-          start: dbToWall(a.start),
-          status: a.status,
-          patientName: `${a.patient.firstName} ${a.patient.lastName}`.trim(),
-          patientPhone: a.patient.phone,
-        })),
-        recentCancellations: recentCancellations.map((a) => ({
-          id: a.id,
-          start: dbToWall(a.start),
-          patientName: `${a.patient.firstName} ${a.patient.lastName}`.trim(),
-          reason: a.cancelReason ?? a.declineReason ?? "Cancelled",
-        })),
+        upcomingToday: upcomingToday.map((a) => toAppointment(a)),
+        recentCancellations: recentCancellations.map((a) => toAppointment(a)),
         checklist,
         completedSteps: checklist.filter((c) => c.done).length,
       };

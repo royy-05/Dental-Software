@@ -9,7 +9,7 @@ const body = z.object({
 });
 
 export const POST = handler(
-  { summary: "Request clinic workspace deletion (sends a ticket to platform support; owner only with re-auth)", access: { kind: "clinic", permission: "settings:delete_request", requireReauth: true }, body },
+  { summary: "Request clinic workspace deletion (sends a ticket to platform support; owner only with re-auth)", access: { kind: "clinic", permission: "settings:delete_request" }, requireReauth: true, body },
   async ({ clinicId, body, actor }) =>
     withTenant(clinicId, async (tx) => {
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { name: true, slug: true } });

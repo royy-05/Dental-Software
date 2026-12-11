@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Building2, ArrowRight, ShieldAlert } from "lucide-react";
-import { getAuthContext } from "@/server/auth/context";
+import { auth } from "@/auth";
+import { loadSession } from "@/server/auth/context";
+import { withPlatform } from "@/server/db";
 import { ROLE_LABELS } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,16 +12,34 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 export const dynamic = "force-dynamic";
 
 export default async function ClinicIndexPage() {
-  const ctx = await getAuthContext();
+  const session = await auth();
+  const sid = (session as unknown as { sid?: string } | null)?.sid;
+  const ctx = sid ? await loadSession(sid, { ip: "ssr", touch: false }) : null;
   if (!ctx) redirect("/clinic/login");
   if (ctx.needsTwoFactorSetup) redirect("/clinic/login?setup=2fa");
   if (ctx.impersonation) redirect(`/clinic/${ctx.impersonation.clinicSlug}`);
 
-  if (ctx.memberships.length === 1) {
-    redirect(`/clinic/${ctx.memberships[0].clinicSlug}`);
+  const clinics = ctx.memberships.length
+    ? await withPlatform((tx) =>
+        tx.clinic.findMany({
+          where: { id: { in: ctx.memberships.map((m) => m.clinicId) }, deletedAt: null, status: { not: "suspended" } },
+          select: { id: true, name: true, slug: true },
+        }),
+      )
+    : [];
+  const clinicMap = new Map(clinics.map((c) => [c.id, c]));
+  const workspaces = ctx.memberships
+    .map((m) => {
+      const c = clinicMap.get(m.clinicId);
+      return c ? { clinicId: c.id, clinicSlug: c.slug, clinicName: c.name, role: m.role } : null;
+    })
+    .filter((w): w is NonNullable<typeof w> => w !== null);
+
+  if (workspaces.length === 1) {
+    redirect(`/clinic/${workspaces[0].clinicSlug}`);
   }
 
-  if (ctx.memberships.length === 0) {
+  if (workspaces.length === 0) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F6F2] p-6">
         <Card className="w-full max-w-md border-[#E2E5E1]">
@@ -64,7 +84,7 @@ export default async function ClinicIndexPage() {
         </div>
 
         <div className="grid gap-3">
-          {ctx.memberships.map((m) => (
+          {workspaces.map((m) => (
             <Link key={m.clinicId} href={`/clinic/${m.clinicSlug}`} className="group block">
               <Card className="border-[#E2E5E1] transition-colors group-hover:border-[#0D4F4B]">
                 <CardContent className="flex items-center justify-between p-4">

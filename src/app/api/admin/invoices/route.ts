@@ -30,12 +30,20 @@ export const GET = handler(
 
       const [total, rows] = await Promise.all([
         tx.invoice.count({ where }),
-        tx.invoice.findMany({
-          where,
-          include: { clinic: { select: { id: true, name: true, slug: true } } },
-          orderBy: { issuedAt: "desc" },
-          ...(query.format === "csv" ? { take: 2000 } : { skip: (query.page - 1) * query.limit, take: query.limit }),
-        }),
+        query.format === "csv"
+          ? tx.invoice.findMany({
+              where,
+              include: { clinic: { select: { id: true, name: true, slug: true } } },
+              orderBy: { issuedAt: "desc" },
+              take: 2000,
+            })
+          : tx.invoice.findMany({
+              where,
+              include: { clinic: { select: { id: true, name: true, slug: true } } },
+              orderBy: { issuedAt: "desc" },
+              skip: (query.page - 1) * query.limit,
+              take: query.limit,
+            }),
       ]);
 
       const nowMs = Date.now();

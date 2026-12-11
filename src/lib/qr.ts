@@ -166,7 +166,8 @@ function makeMatrix(version: number): { grid: Int8Array; reserved: Uint8Array; s
 
   for (const r of spec.align) {
     for (const c of spec.align) {
-      if (reserved[r * n + c]) continue;
+      const overlapsFinder = (r < 9 && c < 9) || (r < 9 && c >= n - 8) || (r >= n - 8 && c < 9);
+      if (overlapsFinder) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const dark = Math.max(Math.abs(dr), Math.abs(dc)) === 2 || (dr === 0 && dc === 0);

@@ -35,7 +35,7 @@ export const POST = handler(
         patientType: "new",
         patient: { firstName: auth.name.split(" ")[0] || "Alex", lastName: "Patient", email: auth.email, phone: clinic.phone || "+971500000000", dob: "1990-01-01" },
         bookingForSomeoneElse: false,
-        insurance: { kind: "none" },
+        insurance: { hasInsurance: false },
         answers: {},
         files: [],
         source: "direct",
@@ -47,7 +47,7 @@ export const POST = handler(
         bookedBy: "staff",
         token: "sample-token",
       };
-      const vars = templateVars(clinic, sampleAppt, reasons[0], providers[0], env.APP_BASE_URL, locations[0]?.name ?? clinic.name);
+      const vars = templateVars(clinic, sampleAppt, reasons[0], providers[0], env().APP_BASE_URL, locations[0]?.name ?? clinic.name);
       const row = await tx.messageLog.create({
         data: {
           clinicId,

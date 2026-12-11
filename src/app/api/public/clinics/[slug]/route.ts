@@ -11,7 +11,7 @@ export const GET = handler(
   { summary: "Public booking profile & active catalog for a clinic slug", access: { kind: "public", rateLimit: "publicReadPerIp" }, params: slugParams, query },
   async ({ params, query }) => {
     const res = await publicBundleForSlug(params.slug, query.channel);
-    if ("kind" in res && res.kind === "redirect") {
+    if ("kind" in res) {
       return { redirectToSlug: res.currentSlug };
     }
     const { clinicId: _id, ...bundle } = res;

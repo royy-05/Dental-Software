@@ -181,7 +181,7 @@ export async function publicBundle(
       name: clinic.name,
       slug: clinic.slug,
       specialty: clinic.specialty,
-      currency: clinic.currency,
+      currency: clinic.currency ?? "AED",
       timeZone: clinic.timeZone,
       phone: clinic.phone,
       email: clinic.email,

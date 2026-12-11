@@ -543,13 +543,13 @@ function SettingsContent() {
               <p>
                 <strong>Actor:</strong> {auditDetail.actorName} ({auditDetail.actorRole}) | <strong>IP:</strong> {auditDetail.ip}
               </p>
-              {auditDetail.before && (
+              {Boolean(auditDetail.before) && (
                 <div>
                   <p className="font-semibold mb-1">Before</p>
                   <pre className="rounded bg-muted p-2 overflow-x-auto">{JSON.stringify(auditDetail.before, null, 2)}</pre>
                 </div>
               )}
-              {auditDetail.after && (
+              {Boolean(auditDetail.after) && (
                 <div>
                   <p className="font-semibold mb-1">After</p>
                   <pre className="rounded bg-muted p-2 overflow-x-auto">{JSON.stringify(auditDetail.after, null, 2)}</pre>

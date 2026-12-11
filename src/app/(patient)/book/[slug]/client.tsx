@@ -43,7 +43,6 @@ export function PublicBookingPageClient({
           <Card className="border-[#E2E5E1]">
             <CardHeader className="text-center">
               {clinic.logoUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img src={clinic.logoUrl} alt={clinic.name} className="mx-auto mb-3 h-14 w-14 rounded-lg object-cover" />
               )}
               <CardTitle className="text-xl">{clinic.name}</CardTitle>
@@ -90,7 +89,6 @@ export function PublicBookingPageClient({
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-6 sm:px-6">
           <div className="flex items-center gap-4 min-w-0">
             {clinic.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={clinic.logoUrl} alt={clinic.name} className="h-14 w-14 rounded-lg border object-cover" />
             ) : (
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-base font-bold text-white" style={{ backgroundColor: brand }}>
@@ -160,7 +158,6 @@ export function PublicBookingPageClient({
                   <div className="space-y-2">
                     <div className="flex items-center gap-3">
                       {p.photoUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
                         <img src={p.photoUrl} alt={p.displayName} className="h-11 w-11 rounded-full object-cover border" />
                       ) : (
                         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
@@ -176,8 +173,8 @@ export function PublicBookingPageClient({
                         )}
                       </div>
                     </div>
-                    {p.languages?.length > 0 && (
-                      <p className="text-xs text-muted-foreground">Languages: {p.languages.join(", ")}</p>
+                    {(p.languages?.length ?? 0) > 0 && (
+                      <p className="text-xs text-muted-foreground">Languages: {(p.languages ?? []).join(", ")}</p>
                     )}
                     {clinic.showBios && p.bio && <p className="text-xs text-muted-foreground line-clamp-3">{p.bio}</p>}
                   </div>

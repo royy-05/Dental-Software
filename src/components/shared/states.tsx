@@ -4,6 +4,7 @@ import { AlertTriangle, Inbox, Loader2, RefreshCw } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { errorMessage } from "@/lib/api/client";
 
 export function LoadingState({ label = "Loading…", className }: { label?: string; className?: string }) {
   return (
@@ -44,14 +45,27 @@ export function EmptyState({
   );
 }
 
-export function ErrorState({ title = "Couldn't load data", message = "Something went wrong loading this data.", onRetry, className }: { title?: string; message?: string; onRetry?: () => void; className?: string }) {
+export function ErrorState({
+  title = "Couldn't load data",
+  message = "Something went wrong loading this data.",
+  error,
+  onRetry,
+  className,
+}: {
+  title?: string;
+  message?: string;
+  error?: unknown;
+  onRetry?: () => void;
+  className?: string;
+}) {
+  const displayMessage = error ? errorMessage(error) : message;
   return (
     <div role="alert" className={cn("flex flex-col items-center justify-center gap-2 px-6 py-12 text-center", className)}>
       <div className="rounded-full bg-red-100 p-3">
         <AlertTriangle className="h-6 w-6 text-destructive" aria-hidden />
       </div>
       <p className="font-medium">{title}</p>
-      <p className="max-w-sm text-sm text-muted-foreground">{message}</p>
+      <p className="max-w-sm text-sm text-muted-foreground">{displayMessage}</p>
       {onRetry && (
         <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
           <RefreshCw /> Try again

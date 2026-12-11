@@ -7,11 +7,11 @@ import { dispatchEmailJobs } from "@/server/messaging/templates";
 
 export const POST = handler(
   { summary: "Resend a clinic team invite email", access: { kind: "clinic", permission: "users:manage" }, params: idParams("inviteId") },
-  async ({ clinicId, params, actor, auth }) => {
+  async ({ clinicId, params, actor }) => {
     const res = await withPlatform(async (ptx) => {
       const existing = await ptx.invite.findUnique({ where: { id: params.inviteId } });
       if (!existing || existing.clinicId !== clinicId) throw notFound("Invite");
-      return resendInviteById(ptx, params.inviteId, { userId: auth.userId, name: actor.name, email: auth.email });
+      return resendInviteById(ptx, actor, params.inviteId);
     });
     await withTenant(clinicId, (tx) =>
       audit(tx, actor, { action: `Resent invite for ${res.email}`, category: "user", target: res.email, clinicId }),
@@ -27,7 +27,7 @@ export const DELETE = handler(
     const email = await withPlatform(async (ptx) => {
       const existing = await ptx.invite.findUnique({ where: { id: params.inviteId } });
       if (!existing || existing.clinicId !== clinicId) throw notFound("Invite");
-      await revokeInviteById(ptx, params.inviteId);
+      await revokeInviteById(ptx, actor, params.inviteId);
       return existing.email;
     });
     await withTenant(clinicId, (tx) =>

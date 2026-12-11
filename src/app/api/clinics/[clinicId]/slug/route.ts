@@ -9,7 +9,7 @@ import { zSlug } from "@/lib/schemas";
 const body = z.object({ slug: zSlug });
 
 export const PATCH = handler(
-  { summary: "Change clinic URL slug (owner only, requires re-authentication; records slug history redirect)", access: { kind: "clinic", permission: "settings:slug", requireReauth: true }, body },
+  { summary: "Change clinic URL slug (owner only, requires re-authentication; records slug history redirect)", access: { kind: "clinic", permission: "settings:slug" }, requireReauth: true, body },
   async ({ clinicId, body, actor }) => {
     const taken = await withPlatform((ptx) => slugTaken(ptx, body.slug, clinicId));
     if (taken) throw conflict("That slug is already in use.");
