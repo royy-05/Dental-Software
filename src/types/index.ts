@@ -152,6 +152,9 @@ export interface Clinic {
   phone: string;
   email: string;
   address: string;
+  website?: string;
+  defaultLanguage?: string;
+  logoUrl?: string;
   description: string;
   branding: Branding;
   hours: WeeklyHours;
@@ -185,6 +188,37 @@ export interface ClinicGroup {
 // ---------- Booking configuration ----------
 export type PatientType = "new" | "existing";
 
+export interface ClinicLocation {
+  id: string;
+  clinicId: string;
+  name: string;
+  address: string;
+  city: string;
+  country: string;
+  mapLink: string;
+  phone: string;
+  email: string;
+  timeZone: string;
+  active: boolean;
+  order: number;
+}
+
+export interface ScheduleRange {
+  start: string;
+  end: string;
+}
+
+export interface ScheduleOverride {
+  id: string;
+  clinicId: string;
+  providerId?: string;
+  locationId?: string;
+  date: string; // YYYY-MM-DD
+  closed: boolean;
+  ranges: ScheduleRange[];
+  note: string;
+}
+
 export interface Reason {
   id: string;
   clinicId: string;
@@ -196,6 +230,7 @@ export interface Reason {
   providerIds: string[];
   operatoryIds: string[];
   color: string;
+  price?: number | null;
   estimatedValue: number;
   visibility: "online" | "staff_only";
   active: boolean;
@@ -224,13 +259,17 @@ export interface Provider {
   id: string;
   clinicId: string;
   displayName: string;
+  title?: string;
+  specialty?: string;
   externalId: string; // "ID" column (PMS id)
   photoUrl?: string;
   role: ProviderRole;
   bio: string;
+  languages?: string[];
   weeklyHours: WeeklyHours;
   breaks: Break[];
   timeOff: TimeOff[];
+  locationIds?: string[];
   operatoryIds: string[];
   reasonIds: string[];
   showOnline: boolean;
@@ -405,11 +444,13 @@ export interface StarterTemplate {
 }
 
 // ---------- Appointments ----------
-export type AppointmentStatus = "unconfirmed" | "confirmed" | "complete" | "cancelled" | "no_show" | "declined";
+export type AppointmentStatus = "pending" | "unconfirmed" | "confirmed" | "completed" | "complete" | "cancelled" | "no_show" | "declined";
 export const STATUS_LABELS: Record<AppointmentStatus, string> = {
-  unconfirmed: "Unconfirmed",
+  pending: "Pending",
+  unconfirmed: "Pending",
   confirmed: "Confirmed",
-  complete: "Complete",
+  completed: "Completed",
+  complete: "Completed",
   cancelled: "Cancelled",
   no_show: "No-show",
   declined: "Declined",
@@ -465,6 +506,7 @@ export interface Appointment {
   end: string;
   reasonId: string;
   providerId: string;
+  locationId?: string;
   operatoryId?: string;
   patientType: PatientType;
   patient: AppointmentPatient;
@@ -480,6 +522,7 @@ export interface Appointment {
   fbclid?: string;
   status: AppointmentStatus;
   declineReason?: string;
+  cancelReason?: string;
   statusHistory: StatusChange[];
   notes: InternalNote[];
   smsConsent: { given: boolean; at?: string; termsVersion?: string; ip?: string };

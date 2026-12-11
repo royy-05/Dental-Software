@@ -279,6 +279,9 @@ model Clinic {
   phone             String    @default("")
   email             String    @default("")
   address           String    @default("")
+  website           String    @default("")
+  defaultLanguage   String    @default("en") @map("default_language")
+  logoUrl           String?   @map("logo_url")
   description       String    @default("")
   branding          Json
   /// WeeklyHours
@@ -323,9 +326,49 @@ model Clinic {
   adSpend       AdSpend[]
   holds         SlotHold[]
   invites       Invite[]
+  locations     Location[]
+  slugHistory   ClinicSlugHistory[]
+  scheduleOverrides ScheduleOverride[]
 
   @@index([status])
   @@map("clinics")
+}
+
+model ClinicSlugHistory {
+  id        String   @id @default(cuid())
+  clinicId  String   @map("clinic_id")
+  oldSlug   String   @unique @map("old_slug")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+
+  @@index([clinicId])
+  @@map("clinic_slug_history")
+}
+
+model Location {
+  id        String   @id @default(cuid())
+  clinicId  String   @map("clinic_id")
+  name      String
+  address   String   @default("")
+  city      String   @default("")
+  country   String   @default("")
+  mapLink   String   @default("") @map("map_link")
+  phone     String   @default("")
+  email     String   @default("")
+  timeZone  String   @default("Asia/Dubai") @map("time_zone")
+  active    Boolean  @default(true)
+  order     Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  clinic       Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  providers    ProviderLocation[]
+  hours        ProviderHours[]
+  overrides    ScheduleOverride[]
+  appointments Appointment[]
+
+  @@index([clinicId, order])
+  @@map("locations")
 }
 
 model Membership {
@@ -334,6 +377,8 @@ model Membership {
   userId    String   @map("user_id")
   /// clinic_owner | clinic_manager | front_desk
   role      String
+  /// active | inactive
+  status    String   @default("active")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
@@ -341,6 +386,7 @@ model Membership {
 
   @@unique([userId, clinicId])
   @@index([clinicId])
+  @@index([userId])
   @@map("memberships")
 }
 
@@ -390,6 +436,7 @@ model Blockout {
   end         DateTime @db.Timestamp(3)
   providerId  String?  @map("provider_id")
   operatoryId String?  @map("operatory_id")
+  locationId  String?  @map("location_id")
 
   clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
 
@@ -420,7 +467,10 @@ model Provider {
   photoUrl    String? @map("photo_url")
   /// Doctor | Hygienist | Assistant
   role        String
-  bio         String  @default("")
+  title       String   @default("")
+  specialty   String   @default("")
+  bio         String   @default("")
+  languages   String[] @default([])
   showOnline  Boolean @default(true) @map("show_online")
   active      Boolean @default(true)
   color       String  @default("#2563eb")
@@ -430,27 +480,64 @@ model Provider {
   hours       ProviderHours[]
   breaks      ProviderBreak[]
   timeOff     ProviderTimeOff[]
+  overrides   ScheduleOverride[]
   operatories ProviderOperatory[]
+  locations   ProviderLocation[]
   reasons     ReasonProvider[]
 
   @@index([clinicId])
   @@map("providers")
 }
 
+model ProviderLocation {
+  clinicId   String @map("clinic_id")
+  providerId String @map("provider_id")
+  locationId String @map("location_id")
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  location Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@id([providerId, locationId])
+  @@index([clinicId])
+  @@map("provider_locations")
+}
+
 model ProviderHours {
   id         String  @id @default(cuid())
   clinicId   String  @map("clinic_id")
   providerId String  @map("provider_id")
+  locationId String? @map("location_id")
   weekday    Int
   enabled    Boolean
   start      String
   end        String
 
-  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  provider Provider  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  location Location? @relation(fields: [locationId], references: [id], onDelete: Cascade)
 
-  @@unique([providerId, weekday])
   @@index([clinicId])
+  @@index([providerId, locationId, weekday])
   @@map("provider_hours")
+}
+
+model ScheduleOverride {
+  id         String   @id @default(cuid())
+  clinicId   String   @map("clinic_id")
+  providerId String?  @map("provider_id")
+  locationId String?  @map("location_id")
+  date       DateTime @db.Date
+  closed     Boolean  @default(false)
+  /// [{ start: "09:00", end: "13:00" }]
+  ranges     Json     @default("[]")
+  note       String   @default("")
+
+  clinic   Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  provider Provider? @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  location Location? @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([clinicId, date])
+  @@index([providerId, date])
+  @@map("schedule_overrides")
 }
 
 model ProviderBreak {
@@ -508,6 +595,7 @@ model Reason {
   /// new | existing | both
   patientType         String  @map("patient_type")
   color               String  @default("#2563eb")
+  price               Int?
   estimatedValue      Int     @default(0) @map("estimated_value")
   /// online | staff_only
   visibility          String  @default("online")
@@ -621,7 +709,11 @@ model Patient {
   phone      String
   /// Stored lower-case
   email      String
+  gender     String    @default("")
+  notes      String    @default("")
+  insurance  Json?
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
 
   clinic       Clinic          @relation(fields: [clinicId], references: [id], onDelete: Cascade)
@@ -637,6 +729,7 @@ model Patient {
 model Appointment {
   id                    String   @id @default(cuid())
   clinicId              String   @map("clinic_id")
+  locationId            String?  @map("location_id")
   patientId             String   @map("patient_id")
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   /// Clinic wall-clock time
@@ -664,12 +757,14 @@ model Appointment {
   fbclid                String?
   status                String
   declineReason         String?  @map("decline_reason")
+  cancelReason          String?  @map("cancel_reason")
   /// patient | staff
   bookedBy              String   @map("booked_by")
   /// Bumped on reschedule/cancel so older signed links and reminder jobs become stale.
   version               Int      @default(1)
 
   clinic        Clinic            @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  location      Location?         @relation(fields: [locationId], references: [id], onDelete: SetNull)
   patient       Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
   statusHistory StatusHistory[]
   notes         AppointmentNote[]
@@ -677,6 +772,7 @@ model Appointment {
   messages      MessageLog[]
 
   @@index([clinicId, start])
+  @@index([clinicId, locationId, start])
   @@index([clinicId, createdAt])
   @@index([clinicId, status])
   @@index([providerId, start])

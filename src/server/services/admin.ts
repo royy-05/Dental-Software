@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
-import { defaultClinicSettings, defaultFlow, defaultInsuranceSettings, weeklyHours } from "@/mock/defaults";
+import { defaultClinicSettings, defaultFlow, defaultInsuranceSettings, weeklyHours } from "@/lib/clinic-defaults";
 import type { Tx } from "../db";
 import { audit, type Actor } from "../audit";
 import { badRequest, conflict, notFound } from "../errors";

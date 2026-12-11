@@ -3,8 +3,8 @@
  * Clinic panel, patient widget, embed demo, SMS, WhatsApp and payment gateway remain off in this phase.
  */
 export const FEATURES = {
-  clinicPanel: false,
-  clinicLogin: false,
+  clinicPanel: true,
+  clinicLogin: true,
   patientWidget: false,
   embedDemo: false,
   sms: false,

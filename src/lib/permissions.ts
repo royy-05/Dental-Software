@@ -26,16 +26,23 @@ export type ClinicPermission =
   | "appointments:manage"
   | "appointments:export"
   | "patients:view"
+  | "patients:edit"
+  | "patients:export"
+  | "patients:delete"
   | "reasons:manage"
   | "providers:manage"
   | "schedule:manage"
+  | "locations:manage"
   | "insurances:manage"
   | "templates:manage"
   | "reports:view"
   | "settings:manage"
+  | "settings:slug"
+  | "settings:delete_request"
   | "users:manage"
   | "users:remove_owner"
   | "billing:view"
+  | "audit:read"
   | "support:raise";
 
 export type Permission = PlatformPermission | ClinicPermission;
@@ -69,18 +76,32 @@ const CLINIC_ALL: ClinicPermission[] = [
   "appointments:manage",
   "appointments:export",
   "patients:view",
+  "patients:edit",
+  "patients:export",
+  "patients:delete",
   "reasons:manage",
   "providers:manage",
   "schedule:manage",
+  "locations:manage",
   "insurances:manage",
   "templates:manage",
   "reports:view",
   "settings:manage",
+  "settings:slug",
+  "settings:delete_request",
   "users:manage",
   "users:remove_owner",
   "billing:view",
+  "audit:read",
   "support:raise",
 ];
+
+const MANAGER_EXCLUDED = new Set<ClinicPermission>([
+  "billing:view",
+  "users:remove_owner",
+  "settings:slug",
+  "settings:delete_request",
+]);
 
 export const PERMISSIONS: Record<Role, Permission[]> = {
   super_admin: [...PLATFORM_ALL, ...CLINIC_ALL],
@@ -96,8 +117,8 @@ export const PERMISSIONS: Record<Role, Permission[]> = {
   ],
   billing_admin: ["clinics:read", "billing:read", "billing:write", "analytics:read"],
   clinic_owner: CLINIC_ALL,
-  clinic_manager: CLINIC_ALL.filter((p) => p !== "billing:view" && p !== "users:remove_owner"),
-  front_desk: ["clinic:home", "appointments:view", "appointments:manage", "patients:view", "support:raise"],
+  clinic_manager: CLINIC_ALL.filter((p) => !MANAGER_EXCLUDED.has(p)),
+  front_desk: ["clinic:home", "appointments:view", "appointments:manage", "patients:view", "patients:edit"],
 };
 
 export const PLATFORM_ROLES: PlatformRole[] = ["super_admin", "support_agent", "billing_admin"];
