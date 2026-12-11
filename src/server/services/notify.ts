@@ -2,7 +2,7 @@ import type { Appointment, Clinic, MessageTemplate, OptOut, PlatformSettings, Pr
 import { dispositionFor, draftMessages, type NotifyEvent } from "@/lib/notify";
 import { toWall } from "@/lib/time";
 import { zonedWallToUtc } from "@/lib/tz";
-import type { Tx } from "../db";
+import { withPlatform, type Tx } from "../db";
 import { toOptOut, toTemplate, wallToDb } from "../mappers";
 import { manageTokenFor, manageUrl } from "../links";
 
@@ -34,29 +34,51 @@ export interface NotifyParams {
   reason?: Reason;
   provider?: Provider;
   locationName?: string;
+  byPatient?: boolean;
+  changeSummary?: string;
   now?: Date;
   baseUrl?: string;
 }
 
 /**
- * Queue appointment lifecycle email notifications (confirmed, rescheduled, cancelled, pending, reminders)
+ * Queue appointment lifecycle email notifications (confirmed, approved, rescheduled, cancelled, pending, reminders, clinic alerts)
  * into message_logs for delivery over nodemailer/pg-boss.
  */
 export async function queueNotifications(tx: Tx, event: NotifyEvent, p: NotifyParams): Promise<QueuedJob[]> {
   const now = p.now ?? new Date();
-  const [templates, optOutRows] = await Promise.all([
+  const [templates, optOutRows, clinicStaffEmails] = await Promise.all([
     effectiveTemplates(tx, p.clinic.id),
     tx.optOut.findMany({ where: { clinicId: p.clinic.id } }),
+    withPlatform((ptx) =>
+      ptx.membership.findMany({
+        where: { clinicId: p.clinic.id, status: "active", role: { in: ["clinic_owner", "clinic_manager"] }, user: { active: true } },
+        include: { user: { select: { email: true } } },
+      }),
+    )
+      .then((rows) => rows.map((r) => r.user.email))
+      .catch(() => [] as string[]),
   ]);
   const optOuts: OptOut[] = optOutRows.map(toOptOut);
   const baseUrl = (p.baseUrl ?? process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
-  const token = manageTokenFor({
+  const token = p.appointment.token || manageTokenFor({
     id: p.appointment.id,
     version: p.appointment.version ?? 1,
     startUtc: zonedWallToUtc(p.appointment.start, p.clinic.timeZone),
   });
   const appointment: Appointment = { ...p.appointment, token };
-  const ctxBase = { clinic: p.clinic, appointment, reason: p.reason, provider: p.provider, templates, now, baseUrl };
+  const ctxBase = {
+    clinic: p.clinic,
+    appointment,
+    reason: p.reason,
+    provider: p.provider,
+    locationName: p.locationName,
+    extraClinicRecipients: clinicStaffEmails,
+    byPatient: p.byPatient,
+    changeSummary: p.changeSummary,
+    templates,
+    now,
+    baseUrl,
+  };
   const drafts = draftMessages(event, ctxBase);
   const jobs: QueuedJob[] = [];
 
@@ -88,7 +110,11 @@ export async function queueNotifications(tx: Tx, event: NotifyEvent, p: NotifyPa
 
 export async function cancelPendingMessages(tx: Tx, appointmentId: string, reason: string) {
   await tx.messageLog.updateMany({
-    where: { appointmentId, status: { in: ["queued", "scheduled"] }, event: { in: ["reminder_24h", "reminder_2h", "confirmation_request"] } },
+    where: {
+      appointmentId,
+      status: { in: ["queued", "scheduled"] },
+      event: { in: ["booking_reminder", "reminder_24h", "reminder_2h", "confirmation_request"] },
+    },
     data: { status: "skipped", error: reason },
   });
 }

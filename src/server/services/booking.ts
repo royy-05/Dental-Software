@@ -9,7 +9,9 @@ import { ApiError, badRequest, conflict, notFound } from "../errors";
 import { appointmentInclude, dbToWall, json, operatoryInclude, providerInclude, reasonInclude, toAppointment, toOperatory, toProvider, toReason, wallToDb } from "../mappers";
 import { loadClinic } from "./clinic";
 import { cancelPendingMessages, queueNotifications, type QueuedJob } from "./notify";
-import { manageTokenFor } from "../links";
+import { defaultFlow } from "@/lib/clinic-defaults";
+import { issueManageToken, manageTokenFor, revokeManageTokens } from "../links";
+import { emailVerificationValid } from "./verification";
 
 /**
  * Server-side booking engine (step 4). The slot rules themselves live in src/lib/slots.ts (pure, unit tested);
@@ -57,7 +59,7 @@ export interface ContextOptions {
 
 /** Load everything the slot engine needs for one reason, scoped by RLS to the clinic. */
 export async function loadSlotContext(tx: Tx, clinicId: string, reasonId: string, o: ContextOptions): Promise<LoadedContext | null> {
-  const [clinic, reasonRow, providerRows, operatoryRows, rules, multiHourRows, overrideRows] = await Promise.all([
+  const [clinic, reasonRow, providerRows, operatoryRows, flowRules, multiHourRows, overrideRows] = await Promise.all([
     loadClinic(tx, clinicId),
     tx.reason.findUnique({ where: { id: reasonId }, include: reasonInclude }),
     tx.provider.findMany({ include: providerInclude, orderBy: { order: "asc" } }),
@@ -66,7 +68,8 @@ export async function loadSlotContext(tx: Tx, clinicId: string, reasonId: string
     tx.providerHours.findMany({ where: { enabled: true } }),
     tx.scheduleOverride.findMany({}),
   ]);
-  if (!reasonRow || reasonRow.clinicId !== clinicId || !rules) return null;
+  const rules = flowRules ?? defaultFlow((clinic.specialty as "dental" | "physio" | "dermatology") || "dental").rules;
+  if (!reasonRow || reasonRow.clinicId !== clinicId) return null;
   const now = o.now ?? new Date();
   const fromDb = wallToDb(toWall(addDays(startOfDay(o.from), -1)));
   const toDb = wallToDb(toWall(addDays(startOfDay(o.to), 2)));
@@ -128,25 +131,60 @@ export async function availabilityMap(tx: Tx, clinicId: string, reasonId: string
 
 export interface HoldInput {
   reasonId: string;
+  locationId?: string;
   start: string; // wall-clock
-  providerId: string;
+  providerId: string; // concrete provider id or "any"
   sessionId: string;
   now?: Date;
 }
 
-/** Hold a slot for 5 minutes. Replaces any earlier hold of the same session. Fails if the slot is not free. */
+/** Hold a slot for 5 minutes. Supports providerId="any" by assigning the first available eligible provider. */
 export async function createHold(tx: Tx, clinicId: string, input: HoldInput) {
   await withBookingLock(tx, clinicId);
   const now = input.now ?? new Date();
   const start = fromWall(input.start);
   await tx.slotHold.deleteMany({ where: { OR: [{ sessionId: input.sessionId }, { expiresAt: { lt: now } }] } });
-  const loaded = await loadSlotContext(tx, clinicId, input.reasonId, { from: start, to: start, sessionId: input.sessionId, now });
+  const loaded = await loadSlotContext(tx, clinicId, input.reasonId, {
+    from: start,
+    to: start,
+    locationId: input.locationId,
+    sessionId: input.sessionId,
+    now,
+  });
   if (!loaded) throw notFound("Reason");
-  const slot = isSlotAvailable({ start, providerId: input.providerId }, loaded.ctx, now.getTime());
+
+  let slot: Slot | null = null;
+  if (input.providerId === "any") {
+    const eligible = loaded.providers.filter(
+      (p) =>
+        p.active &&
+        p.showOnline &&
+        loaded.reason.providerIds.includes(p.id) &&
+        (!input.locationId || !p.locationIds?.length || p.locationIds.includes(input.locationId)),
+    );
+    for (const p of eligible) {
+      const candidate = isSlotAvailable({ start, providerId: p.id }, loaded.ctx, now.getTime());
+      if (candidate) {
+        slot = candidate;
+        break;
+      }
+    }
+  } else {
+    slot = isSlotAvailable({ start, providerId: input.providerId }, loaded.ctx, now.getTime());
+  }
+
   if (!slot) throw conflict("That time is no longer available. Please pick another time.", "slot_taken");
   const expiresAt = new Date(now.getTime() + HOLD_MS);
   const row = await tx.slotHold.create({
-    data: { clinicId, providerId: slot.providerId, operatoryId: slot.operatoryId ?? null, start: wallToDb(toWall(slot.start)), end: wallToDb(toWall(slot.end)), expiresAt, sessionId: input.sessionId },
+    data: {
+      clinicId,
+      providerId: slot.providerId,
+      operatoryId: slot.operatoryId ?? null,
+      start: wallToDb(toWall(slot.start)),
+      end: wallToDb(toWall(slot.end)),
+      expiresAt,
+      sessionId: input.sessionId,
+    },
   });
   return { id: row.id, expiresAt: expiresAt.getTime(), slot: slotOut(slot) };
 }
@@ -168,14 +206,17 @@ export interface BookingInput {
   locationId?: string;
   start: string; // wall-clock
   patientType: "new" | "existing";
-  patient: { firstName: string; lastName: string; dob: string; phone: string; email: string; message?: string };
+  patient: { firstName: string; lastName: string; dob: string; phone: string; email: string; gender?: string; message?: string };
   bookingForSomeoneElse: boolean;
   bookerName?: string;
   insurance: AppointmentInsurance;
   answers: Record<string, string | boolean>;
   files: { name: string; size: number }[];
+  notes?: string;
+  consentAccepted?: boolean;
   source: Source;
   referrerId?: string;
+  referrerDomain?: string;
   utm: UtmTags;
   gclid?: string;
   fbclid?: string;
@@ -185,39 +226,98 @@ export interface BookingInput {
   status?: AppointmentStatus;
   holdId?: string;
   sessionId?: string;
+  idempotencyKey?: string;
   now?: Date;
 }
 
 export interface BookingResult {
   appointment: Appointment;
   jobs: QueuedJob[];
+  idempotencyReused?: boolean;
 }
 
-async function upsertPatient(tx: Tx, clinicId: string, p: BookingInput["patient"], unarchive: boolean, now: Date) {
+async function upsertPatient(
+  tx: Tx,
+  clinicId: string,
+  p: BookingInput["patient"],
+  opts: { unarchive: boolean; staff: boolean; consentAccepted: boolean; ip?: string; now: Date },
+) {
   const email = p.email.trim().toLowerCase();
   const lastName = p.lastName.trim();
-  const existing = await tx.patient.findFirst({
-    where: {
-      clinicId,
-      dob: p.dob,
-      lastName: { equals: lastName, mode: "insensitive" },
-      OR: [...(email ? [{ email }] : []), ...(p.phone ? [{ phone: p.phone.trim() }] : [])],
-    },
-  });
+  const existing = email
+    ? await tx.patient.findFirst({ where: { clinicId, email, dob: p.dob } })
+    : await tx.patient.findFirst({
+        where: { clinicId, dob: p.dob, lastName: { equals: lastName, mode: "insensitive" }, phone: p.phone.trim() },
+      });
+
+  const consentPatch = opts.consentAccepted
+    ? { consentGiven: true, consentAt: opts.now, consentIp: opts.ip ?? null }
+    : {};
+
   if (existing) {
-    const data: Record<string, unknown> = { firstName: p.firstName.trim(), phone: p.phone.trim() || existing.phone, email: email || existing.email };
-    if (existing.archivedAt && unarchive) data.archivedAt = null;
+    const data: Record<string, unknown> = {
+      firstName: p.firstName.trim(),
+      lastName,
+      phone: p.phone.trim() || existing.phone,
+      email: email || existing.email,
+      ...(p.gender ? { gender: p.gender.trim() } : {}),
+      ...consentPatch,
+    };
+    if (existing.archivedAt && opts.unarchive) data.archivedAt = null;
     return tx.patient.update({ where: { id: existing.id }, data });
   }
-  return tx.patient.create({ data: { clinicId, firstName: p.firstName.trim(), lastName, dob: p.dob, phone: p.phone.trim(), email, createdAt: now } });
+  return tx.patient.create({
+    data: {
+      clinicId,
+      firstName: p.firstName.trim(),
+      lastName,
+      dob: p.dob,
+      phone: p.phone.trim(),
+      email,
+      gender: p.gender?.trim() ?? "",
+      ...consentPatch,
+      createdAt: opts.now,
+    },
+  });
 }
 
 /**
- * Create an appointment. Runs under the clinic booking lock: the slot is re-validated against every appointment and
- * every other session's hold after the lock is taken, so concurrent requests for one slot end with one booking.
+ * Create an appointment. Runs under the clinic booking lock: checks idempotency, email verification (for online patients),
+ * hold/slot validity, patient match by clinicId+email+DOB, single active hashed ManageToken, and emails/reminders.
  */
 export async function createBooking(tx: Tx, clinicId: string, input: BookingInput, actor: Actor): Promise<BookingResult> {
+  if (input.idempotencyKey) {
+    const prior = await tx.appointment.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      include: appointmentInclude,
+    });
+    if (prior && prior.clinicId === clinicId) {
+      return { appointment: toAppointment(prior), jobs: [], idempotencyReused: true };
+    }
+  }
+
   await withBookingLock(tx, clinicId);
+  const now = input.now ?? new Date();
+  const staff = input.bookedBy === "staff";
+
+  if (!staff) {
+    if (!input.consentAccepted) {
+      throw badRequest("Please accept the clinic privacy policy before booking.");
+    }
+    if (!input.sessionId || !input.patient.email.trim()) {
+      throw badRequest("Email verification is required before confirming your booking.");
+    }
+    const verified = await emailVerificationValid(tx, {
+      clinicId,
+      email: input.patient.email,
+      sessionId: input.sessionId,
+      now,
+    });
+    if (!verified) {
+      throw new ApiError(403, "verification_required", "Please verify your email address with the 6-digit code first.");
+    }
+  }
+
   const activeLocations = await tx.location.findMany({ where: { active: true }, orderBy: { order: "asc" } });
   if (activeLocations.length === 0) {
     throw badRequest("Add at least one active clinic location before creating appointments.");
@@ -227,8 +327,6 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
     : activeLocations[0];
   if (!chosenLocation) throw badRequest("Selected clinic location is not active.");
 
-  const now = input.now ?? new Date();
-  const staff = input.bookedBy === "staff";
   const start = fromWall(input.start);
   const loaded = await loadSlotContext(tx, clinicId, input.reasonId, {
     from: start,
@@ -240,16 +338,63 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
   });
   if (!loaded) throw notFound("Reason");
   const { clinic, reason, providers } = loaded;
-  if (!staff && (clinic.deletedAt || ["paused", "suspended", "churned"].includes(clinic.status))) throw new ApiError(403, "clinic_unavailable", "Online booking is unavailable for this clinic.");
-  if (!staff && !loaded.rules.acceptingPatients) throw new ApiError(403, "not_accepting", loaded.rules.pausedMessage || "Online booking is paused.");
-  const slot = isSlotAvailable({ start, providerId: input.providerId }, loaded.ctx, now.getTime());
+  if (!staff && (clinic.deletedAt || ["paused", "suspended", "churned"].includes(clinic.status))) {
+    throw new ApiError(403, "clinic_unavailable", "Online booking is unavailable for this clinic.");
+  }
+  if (!staff && input.patientType === "new" && !loaded.rules.acceptingPatients) {
+    throw new ApiError(403, "not_accepting", "New patient bookings are currently disabled for this clinic.");
+  }
+  if (!staff && reason.patientType !== "both" && reason.patientType !== input.patientType) {
+    throw badRequest(`This visit reason is only available for ${reason.patientType} patients.`);
+  }
+
+  let resolvedProviderId = input.providerId;
+  let slot: Slot | null = null;
+  if (resolvedProviderId === "any" && input.holdId) {
+    const h = loaded.ctx.holds.find((x) => x.id === input.holdId);
+    if (h) resolvedProviderId = h.providerId;
+  }
+  if (resolvedProviderId === "any") {
+    const eligible = providers.filter(
+      (p) =>
+        p.active &&
+        (staff || p.showOnline) &&
+        reason.providerIds.includes(p.id) &&
+        (!p.locationIds?.length || p.locationIds.includes(chosenLocation.id)),
+    );
+    for (const p of eligible) {
+      const candidate = isSlotAvailable({ start, providerId: p.id }, loaded.ctx, now.getTime());
+      if (candidate) {
+        slot = candidate;
+        break;
+      }
+    }
+  } else {
+    slot = isSlotAvailable({ start, providerId: resolvedProviderId }, loaded.ctx, now.getTime());
+  }
+
   if (!slot) {
     const holdExpired = input.holdId && !loaded.ctx.holds.some((h) => h.id === input.holdId);
-    throw conflict(holdExpired ? "Your 5 minute hold expired and this time was taken. Please pick another time." : "That time is no longer available. Please pick another time.", "slot_taken");
+    throw conflict(
+      holdExpired
+        ? "Your 5 minute hold expired and this time was taken. Please pick another time."
+        : "That time is no longer available. Please pick another time.",
+      "slot_taken",
+    );
   }
-  const patient = await upsertPatient(tx, clinicId, input.patient, clinic.settings.scheduling.unarchivePatientOnBooking, now);
-  const status: AppointmentStatus = input.status ?? "pending";
-  const by = staff ? actor.name : input.bookingForSomeoneElse ? "Patient (online, booked by someone else)" : "Patient (online)";
+
+  const patient = await upsertPatient(tx, clinicId, input.patient, {
+    unarchive: clinic.settings.scheduling.unarchivePatientOnBooking,
+    staff,
+    consentAccepted: !!input.consentAccepted,
+    ip: input.consent?.ip ?? actor.ip,
+    now,
+  });
+
+  const status: AppointmentStatus = input.status ?? (clinic.settings.confirmation.sendConfirmPrompt ? "pending" : "confirmed");
+  const by = staff ? actor.name : "Patient (online)";
+  const messageText = input.notes?.trim() || input.patient.message?.trim() || null;
+
   const appt = await tx.appointment.create({
     data: {
       clinicId,
@@ -262,7 +407,7 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
       providerId: slot.providerId,
       operatoryId: slot.operatoryId ?? null,
       patientType: input.patientType,
-      message: input.patient.message?.trim() || null,
+      message: messageText,
       bookingForSomeoneElse: input.bookingForSomeoneElse,
       bookerName: input.bookerName?.trim() || null,
       insurance: json(input.insurance),
@@ -270,6 +415,7 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
       files: json(input.files),
       source: input.source,
       referrerId: input.referrerId ?? null,
+      referrerDomain: input.referrerDomain ?? null,
       utmSource: input.utm.source ?? null,
       utmMedium: input.utm.medium ?? null,
       utmCampaign: input.utm.campaign ?? null,
@@ -277,17 +423,30 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
       utmContent: input.utm.content ?? null,
       gclid: input.gclid ?? null,
       fbclid: input.fbclid ?? null,
+      idempotencyKey: input.idempotencyKey ?? null,
+      consentAt: input.consentAccepted ? now : null,
       status,
       bookedBy: input.bookedBy,
       statusHistory: { create: { clinicId, status, at: now, by } },
       consents: {
-        create: { clinicId, patientId: patient.id, kind: "email", given: true, at: now, ip: input.consent?.ip ?? actor.ip, userAgent: input.consent?.userAgent ?? null, termsVersion: clinic.settings.legal.termsVersion },
+        create: {
+          clinicId,
+          patientId: patient.id,
+          kind: "email",
+          given: true,
+          at: now,
+          ip: input.consent?.ip ?? actor.ip,
+          userAgent: input.consent?.userAgent ?? null,
+          termsVersion: clinic.settings.legal.termsVersion,
+        },
       },
     },
     include: appointmentInclude,
   });
+
   if (input.holdId) await tx.slotHold.deleteMany({ where: { id: input.holdId } });
   else if (input.sessionId) await tx.slotHold.deleteMany({ where: { sessionId: input.sessionId } });
+
   await tx.notification.create({
     data: {
       clinicId,
@@ -302,15 +461,25 @@ export async function createBooking(tx: Tx, clinicId: string, input: BookingInpu
     category: "booking",
     target: appt.id,
     clinicId,
-    after: { start: toWall(slot.start), providerId: slot.providerId, locationId: chosenLocation.id, status },
+    after: {
+      start: toWall(slot.start),
+      providerId: slot.providerId,
+      locationId: chosenLocation.id,
+      status,
+      source: input.source,
+    },
   });
-  const appointment = toAppointment(appt, manageTokenFor({ id: appt.id, version: appt.version, startUtc: zonedWallToUtc(dbToWall(appt.start), clinic.timeZone) }));
-  const jobs = await queueNotifications(tx, status === "confirmed" ? "confirmed" : "booked", {
+
+  const endUtc = zonedWallToUtc(dbToWall(appt.end), clinic.timeZone);
+  const token = await issueManageToken(tx, { clinicId, appointmentId: appt.id, version: appt.version, endUtc });
+  const appointment = toAppointment(appt, token);
+  const jobs = await queueNotifications(tx, "booked", {
     clinic,
     appointment,
     reason,
-    provider: providers.find((p) => p.id === slot.providerId),
+    provider: providers.find((p) => p.id === slot!.providerId),
     locationName: chosenLocation.name,
+    byPatient: !staff,
     now,
   });
   return { appointment, jobs };
@@ -345,7 +514,14 @@ export async function rescheduleBooking(tx: Tx, clinicId: string, appointmentId:
   if (!reason) throw notFound("Reason");
   const start = fromWall(input.start);
   const staff = input.by === "staff";
-  const loaded = await loadSlotContext(tx, clinicId, reason.id, { from: start, to: start, staffOverride: staff, ignoreAppointmentId: appointmentId, now });
+  const loaded = await loadSlotContext(tx, clinicId, reason.id, {
+    from: start,
+    to: start,
+    locationId: row.locationId ?? undefined,
+    staffOverride: staff,
+    ignoreAppointmentId: appointmentId,
+    now,
+  });
   if (!loaded) throw notFound("Reason");
   const slot = isSlotAvailable({ start, providerId: input.providerId }, loaded.ctx, now.getTime());
   if (!slot) throw conflict("That time is no longer available. Please pick another time.", "slot_taken");
@@ -374,11 +550,21 @@ export async function rescheduleBooking(tx: Tx, clinicId: string, appointmentId:
     before: { start: prev, providerId: row.providerId, status: row.status },
     after: { start: toWall(slot.start), providerId: slot.providerId, status: nextStatus },
   });
-  const appointment = toAppointment(updated, tokenFor(clinic, updated));
+  const endUtc = zonedWallToUtc(dbToWall(updated.end), clinic.timeZone);
+  const token = await issueManageToken(tx, { clinicId, appointmentId: updated.id, version: updated.version, endUtc });
+  const appointment = toAppointment(updated, token);
   const provider = loaded.providers.find((p) => p.id === slot.providerId);
   const locRow = updated.locationId ? await tx.location.findUnique({ where: { id: updated.locationId }, select: { name: true } }) : null;
-  const jobs = await queueNotifications(tx, "rescheduled", { clinic, appointment, reason, provider, locationName: locRow?.name, now });
-  // New reminders for the new time.
+  const jobs = await queueNotifications(tx, "rescheduled", {
+    clinic,
+    appointment,
+    reason,
+    provider,
+    locationName: locRow?.name,
+    byPatient: !staff,
+    changeSummary: `Rescheduled from ${prev.replace("T", " ")} to ${toWall(slot.start).replace("T", " ")}`,
+    now,
+  });
   if (clinic.settings.notifications.remindersEnabled && (nextStatus === "pending" || nextStatus === "unconfirmed" || nextStatus === "confirmed")) {
     jobs.push(...(await queueNotifications(tx, "reminders", { clinic, appointment, reason, provider, locationName: locRow?.name, now })));
   }
@@ -428,6 +614,7 @@ export async function setAppointmentStatus(tx: Tx, clinicId: string, appointment
   });
   if (ending) {
     await cancelPendingMessages(tx, appointmentId, `Appointment was ${input.status}`);
+    await revokeManageTokens(tx, appointmentId);
     if (input.status === "cancelled") {
       await tx.notification.create({ data: { clinicId, at: now, title: "Appointment cancelled", body: `${dbToWall(row.start).replace("T", " at ")}`, href: `/clinic/${clinic.slug}/appointments?open=${appointmentId}` } });
     }
@@ -440,13 +627,27 @@ export async function setAppointmentStatus(tx: Tx, clinicId: string, appointment
     before: { status: from },
     after: { status: input.status, reason: reasonNote },
   });
-  const appointment = toAppointment(updated, tokenFor(clinic, updated));
+  const endUtc = zonedWallToUtc(dbToWall(updated.end), clinic.timeZone);
+  const activeToken = ending ? "" : await issueManageToken(tx, { clinicId, appointmentId: updated.id, version: updated.version, endUtc });
+  const appointment = toAppointment(updated, activeToken);
+  const locRow = updated.locationId ? await tx.location.findUnique({ where: { id: updated.locationId }, select: { name: true } }) : null;
+  const byPatient = (input.by ?? "").startsWith("Patient");
   let jobs: QueuedJob[] = [];
   if (!input.silent) {
     if (input.status === "confirmed") {
-      jobs = await queueNotifications(tx, "confirmed", { clinic, appointment, reason, provider, now });
+      const evt = from === "pending" || from === "unconfirmed" ? "approved" : "confirmed";
+      jobs = await queueNotifications(tx, evt, { clinic, appointment, reason, provider, locationName: locRow?.name, now });
     } else if (input.status === "cancelled" || input.status === "declined") {
-      jobs = await queueNotifications(tx, input.status, { clinic, appointment, reason, provider, now });
+      jobs = await queueNotifications(tx, input.status, {
+        clinic,
+        appointment,
+        reason,
+        provider,
+        locationName: locRow?.name,
+        byPatient,
+        changeSummary: input.status === "cancelled" ? "Cancelled by patient" : "Declined",
+        now,
+      });
     }
   }
   return { appointment, jobs };
@@ -461,8 +662,11 @@ export async function addNote(tx: Tx, clinicId: string, appointmentId: string, t
 /** "Resend confirmation" and "Ask to confirm" buttons. */
 export async function resendMessages(tx: Tx, clinicId: string, appointmentId: string, event: "resend" | "confirmation_request", actor: Actor): Promise<BookingResult> {
   const { row, clinic, reason, provider } = await loadAppointmentWithContext(tx, clinicId, appointmentId);
-  const appointment = toAppointment(row, tokenFor(clinic, row));
-  const jobs = await queueNotifications(tx, event, { clinic, appointment, reason, provider });
+  const endUtc = zonedWallToUtc(dbToWall(row.end), clinic.timeZone);
+  const token = await issueManageToken(tx, { clinicId, appointmentId: row.id, version: row.version, endUtc });
+  const appointment = toAppointment(row, token);
+  const locRow = row.locationId ? await tx.location.findUnique({ where: { id: row.locationId }, select: { name: true } }) : null;
+  const jobs = await queueNotifications(tx, event, { clinic, appointment, reason, provider, locationName: locRow?.name });
   await audit(tx, actor, { action: event === "resend" ? "Resent confirmation" : "Sent confirmation request", category: "booking", target: appointmentId, clinicId });
   return { appointment, jobs };
 }

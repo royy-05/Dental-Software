@@ -1,15 +1,8 @@
-import { hmac, safeEqual } from "./auth/crypto";
+import { randomBytes } from "node:crypto";
+import { hmac, safeEqual, sha256 } from "./auth/crypto";
 import { linkSecret } from "./env";
+import type { Tx } from "./db";
 
-/**
- * Signed, expiring patient links (section 3, "reschedule and cancel links in every message").
- *
- * Token = base64url(`${appointmentId}.${version}.${expiresAtSec}`) + "." + base64url(HMAC-SHA256(secret, payload)).
- * - `version` is the appointment's version column, bumped on every reschedule and cancel, so links in older
- *   messages stop working as soon as a newer message has been sent.
- * - `expiresAt` is the appointment start plus a grace period, so a link cannot be used long after the visit.
- * Tokens carry no PHI and are useless without the signing secret.
- */
 export interface LinkPayload {
   appointmentId: string;
   version: number;
@@ -19,11 +12,18 @@ export interface LinkPayload {
 const enc = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 
 export function signManageToken(p: LinkPayload): string {
-  const payload = enc(`${p.appointmentId}.${p.version}.${p.expiresAt}`);
+  const nonce = randomBytes(12).toString("hex");
+  const payload = enc(`${p.appointmentId}.${p.version}.${p.expiresAt}.${nonce}`);
   return `${payload}.${enc(hmac(linkSecret(), payload))}`;
 }
 
-export type VerifyResult = { ok: true; payload: LinkPayload } | { ok: false; reason: "malformed" | "bad_signature" | "expired" };
+export function hashManageToken(token: string): string {
+  return sha256(token);
+}
+
+export type VerifyResult =
+  | { ok: true; payload: LinkPayload }
+  | { ok: false; reason: "malformed" | "bad_signature" | "expired" };
 
 export function verifyManageToken(token: string, now = Date.now()): VerifyResult {
   const parts = token.split(".");
@@ -37,7 +37,7 @@ export function verifyManageToken(token: string, now = Date.now()): VerifyResult
   }
   if (!safeEqual(hmac(linkSecret(), payload), sigBuf)) return { ok: false, reason: "bad_signature" };
   const raw = Buffer.from(payload, "base64url").toString("utf8").split(".");
-  if (raw.length !== 3) return { ok: false, reason: "malformed" };
+  if (raw.length < 3) return { ok: false, reason: "malformed" };
   const [appointmentId, version, expiresAt] = raw;
   const v = Number(version);
   const exp = Number(expiresAt);
@@ -46,11 +46,49 @@ export function verifyManageToken(token: string, now = Date.now()): VerifyResult
   return { ok: true, payload: { appointmentId, version: v, expiresAt: exp } };
 }
 
-/** Links stay valid until 7 days after the appointment start (so a missed visit can still be rebooked from the email). */
-export const LINK_GRACE_SEC = 7 * 24 * 3600;
+export function manageTokenFor(appt: { id: string; version: number; startUtc: Date; endUtc?: Date }): string {
+  const expiryDate = appt.endUtc ?? appt.startUtc;
+  return signManageToken({
+    appointmentId: appt.id,
+    version: appt.version,
+    expiresAt: Math.floor(expiryDate.getTime() / 1000),
+  });
+}
 
-export function manageTokenFor(appt: { id: string; version: number; startUtc: Date }): string {
-  return signManageToken({ appointmentId: appt.id, version: appt.version, expiresAt: Math.floor(appt.startUtc.getTime() / 1000) + LINK_GRACE_SEC });
+/**
+ * Single active manage token per appointment stored hashed in manage_tokens.
+ * Invalidates any prior active tokens for the appointment and issues a fresh one valid until appointment end.
+ */
+export async function issueManageToken(
+  tx: Tx,
+  opts: { clinicId: string; appointmentId: string; version: number; endUtc: Date },
+): Promise<string> {
+  const now = new Date();
+  await tx.manageToken.updateMany({
+    where: { appointmentId: opts.appointmentId, revokedAt: null },
+    data: { revokedAt: now },
+  });
+  const token = signManageToken({
+    appointmentId: opts.appointmentId,
+    version: opts.version,
+    expiresAt: Math.floor(opts.endUtc.getTime() / 1000),
+  });
+  await tx.manageToken.create({
+    data: {
+      clinicId: opts.clinicId,
+      appointmentId: opts.appointmentId,
+      tokenHash: hashManageToken(token),
+      expiresAt: opts.endUtc,
+    },
+  });
+  return token;
+}
+
+export async function revokeManageTokens(tx: Tx, appointmentId: string): Promise<void> {
+  await tx.manageToken.updateMany({
+    where: { appointmentId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
 }
 
 export function manageUrl(baseUrl: string, slug: string, token: string): string {

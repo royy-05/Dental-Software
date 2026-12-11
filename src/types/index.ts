@@ -579,6 +579,15 @@ export interface WidgetSession {
 
 // ---------- Messaging (section 7) ----------
 export type TemplateEvent =
+  | "booking_verification_code"
+  | "booking_confirmed"
+  | "booking_pending"
+  | "booking_approved"
+  | "booking_rescheduled"
+  | "booking_cancelled"
+  | "booking_reminder"
+  | "clinic_new_booking"
+  | "clinic_booking_changed"
   | "booked_new"
   | "booked_returning"
   | "booking_request"
@@ -593,6 +602,15 @@ export type TemplateEvent =
   | "form_ack"
   | "pms_not_connected";
 export const TEMPLATE_EVENT_LABELS: Record<TemplateEvent, string> = {
+  booking_verification_code: "Email verification code",
+  booking_confirmed: "Booking confirmed",
+  booking_pending: "Booking pending approval",
+  booking_approved: "Booking approved",
+  booking_rescheduled: "Booking rescheduled",
+  booking_cancelled: "Booking cancelled",
+  booking_reminder: "Reminder (24 hours before)",
+  clinic_new_booking: "Clinic new booking alert",
+  clinic_booking_changed: "Clinic change / cancel alert",
   booked_new: "Booked (new patient)",
   booked_returning: "Booked (returning)",
   booking_request: "Booking request",

@@ -2,18 +2,64 @@ import { z } from "zod";
 import { handler } from "@/server/http";
 import { withTenant } from "@/server/db";
 import { patientActor } from "@/server/audit";
-import { rescheduleBooking, tokenFor } from "@/server/services/booking";
-import { loadClinic } from "@/server/services/clinic";
+import { conflict } from "@/server/errors";
+import { isSlotAvailable } from "@/lib/slots";
+import { fromWall } from "@/lib/time";
+import { loadSlotContext, rescheduleBooking } from "@/server/services/booking";
 import { enqueueMessages } from "@/server/jobs/queue";
-import { zId, zWall } from "@/lib/schemas";
+import { zWall } from "@/lib/schemas";
 import { assertInsideWindow, resolveManageToken, tokenParams } from "@/server/public-params";
 
-export const POST = handler({ summary: "Patient reschedules from a signed link (inside the cancellation window; link version is bumped)", access: { kind: "public", rateLimit: "manageLinkPerIp" }, params: tokenParams, body: z.object({ start: zWall, providerId: zId }) }, async ({ params, body, ip }) => {
-  const { appointmentId, clinicId } = await resolveManageToken(params.token);
-  await assertInsideWindow(clinicId, appointmentId);
-  const result = await withTenant(clinicId, (tx) => rescheduleBooking(tx, clinicId, appointmentId, { ...body, by: "patient" }, patientActor(ip, "Patient (reschedule link)")));
-  await enqueueMessages(result.jobs);
-  const a = result.appointment;
-  const clinic = await withTenant(clinicId, (tx) => loadClinic(tx, clinicId));
-  return { ok: true, token: tokenFor(clinic, { id: a.id, version: a.version ?? 1, start: new Date(`${a.start}:00.000Z`) }), start: a.start, end: a.end, providerId: a.providerId, status: a.status };
-});
+export const POST = handler(
+  {
+    summary: "Patient reschedules from manage link (reissues token, emails patient and clinic)",
+    access: { kind: "public", rateLimit: "manageLinkPerIp" },
+    params: tokenParams,
+    body: z.object({ start: zWall, providerId: z.string().min(1).max(64) }),
+  },
+  async ({ params, body, ip }) => {
+    const { appointmentId, clinicId, cutoffHours } = await resolveManageToken(params.token);
+    await assertInsideWindow(clinicId, appointmentId, cutoffHours);
+
+    const result = await withTenant(clinicId, async (tx) => {
+      let chosenProviderId = body.providerId;
+      if (chosenProviderId === "any") {
+        const appt = await tx.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { reasonId: true, locationId: true } });
+        const start = fromWall(body.start);
+        const loaded = await loadSlotContext(tx, clinicId, appt.reasonId, {
+          from: start,
+          to: start,
+          locationId: appt.locationId ?? undefined,
+          ignoreAppointmentId: appointmentId,
+        });
+        const match = loaded
+          ? loaded.providers.find(
+              (p) =>
+                p.active &&
+                p.showOnline &&
+                loaded.reason.providerIds.includes(p.id) &&
+                isSlotAvailable({ start, providerId: p.id }, loaded.ctx),
+            )
+          : null;
+        if (!match) throw conflict("That time is no longer available. Please pick another time.", "slot_taken");
+        chosenProviderId = match.id;
+      }
+      return rescheduleBooking(
+        tx,
+        clinicId,
+        appointmentId,
+        { start: body.start, providerId: chosenProviderId, by: "patient" },
+        patientActor(ip, "Patient (reschedule link)"),
+      );
+    });
+
+    await enqueueMessages(result.jobs);
+    return {
+      ok: true,
+      start: result.appointment.start,
+      end: result.appointment.end,
+      providerId: result.appointment.providerId,
+      status: result.appointment.status,
+    };
+  },
+);

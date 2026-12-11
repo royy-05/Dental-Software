@@ -1,15 +1,18 @@
 import { format } from "date-fns";
 import type { Clinic } from "@/types";
 import { fromWall, nowInZone, toWall } from "@/lib/time";
+import { zonedWallToUtc } from "@/lib/tz";
+import { generateAppointmentIcs } from "@/lib/ics";
 import { prisma, withPlatform, withTenant, type Tx } from "../db";
-import { emailAdapter, escapeHtml } from "../messaging/email";
+import { emailAdapter, escapeHtml, type EmailAttachment } from "../messaging/email";
 import { log } from "../log";
 import { dbToWall } from "../mappers";
 import { loadClinic } from "../services/clinic";
 import { purgeExpiredHolds } from "../services/booking";
 import { purgeDeletedClinics, purgeExpiredPatientData } from "./retention";
 
-const STALE_EVENTS = new Set(["reminder_24h", "reminder_2h", "confirmation_request"]);
+const STALE_EVENTS = new Set(["booking_reminder", "reminder_24h", "reminder_2h", "confirmation_request"]);
+const ICS_EVENTS = new Set(["booking_confirmed", "booking_approved", "booking_rescheduled", "booked_new", "booked_returning", "rescheduled"]);
 
 export type DeliveryOutcome = "sent" | "delivered" | "failed" | "skipped" | "not_due" | "already_handled";
 
@@ -66,7 +69,21 @@ export async function deliverMessage(messageId: string, now = new Date()): Promi
   const msg = await withPlatform((tx) =>
     tx.messageLog.findUniqueOrThrow({
       where: { id: messageId },
-      include: { appointment: { select: { status: true, version: true } }, clinic: { select: { name: true, phone: true } } },
+      include: {
+        appointment: {
+          select: {
+            id: true,
+            status: true,
+            version: true,
+            start: true,
+            end: true,
+            reasonId: true,
+            providerId: true,
+            locationId: true,
+          },
+        },
+        clinic: { select: { name: true, phone: true, email: true, timeZone: true } },
+      },
     }),
   );
   if (STALE_EVENTS.has(msg.event) && msg.appointment && !["pending", "unconfirmed", "confirmed"].includes(msg.appointment.status)) {
@@ -82,8 +99,43 @@ export async function deliverMessage(messageId: string, now = new Date()): Promi
     return "skipped";
   }
   try {
+    let attachments: EmailAttachment[] | undefined;
+    if (msg.recipientType === "patient" && msg.appointment && ICS_EVENTS.has(msg.event)) {
+      const appt = msg.appointment;
+      const [reasonRow, providerRow, locRow] = await withPlatform((tx) =>
+        Promise.all([
+          tx.reason.findUnique({ where: { id: appt.reasonId }, select: { name: true } }),
+          tx.provider.findUnique({ where: { id: appt.providerId }, select: { displayName: true } }),
+          appt.locationId ? tx.location.findUnique({ where: { id: appt.locationId }, select: { name: true, address: true, city: true } }) : Promise.resolve(null),
+        ]),
+      );
+      const startUtc = zonedWallToUtc(dbToWall(appt.start), msg.clinic.timeZone);
+      const endUtc = zonedWallToUtc(dbToWall(appt.end), msg.clinic.timeZone);
+      const locationText = locRow
+        ? [locRow.name, locRow.address, locRow.city].filter(Boolean).join(", ")
+        : msg.clinic.name;
+      const icsContent = generateAppointmentIcs({
+        uid: appt.id,
+        startUtc,
+        endUtc,
+        summary: `${reasonRow?.name ?? "Appointment"} at ${msg.clinic.name}`,
+        description: providerRow ? `Provider: ${providerRow.displayName}` : undefined,
+        location: locationText,
+        organizerName: msg.clinic.name,
+        organizerEmail: msg.clinic.email || undefined,
+      });
+      attachments = [{ filename: "appointment.ics", content: icsContent, contentType: "text/calendar; charset=utf-8; method=REQUEST" }];
+    }
+
     const a = emailAdapter();
-    const r = await a.send({ to: msg.to, subject: msg.subject ?? msg.clinic.name, text: msg.body, html: textToHtml(msg.body), id: msg.id });
+    const r = await a.send({
+      to: msg.to,
+      subject: msg.subject ?? msg.clinic.name,
+      text: msg.body,
+      html: textToHtml(msg.body),
+      attachments,
+      id: msg.id,
+    });
     await withPlatform(async (tx) => {
       await tx.messageLog.update({ where: { id: messageId }, data: { status: "sent", sentAt: now, provider: a.name, providerMessageId: r.providerMessageId, error: null } });
       if (msg.direction === "outbound") {

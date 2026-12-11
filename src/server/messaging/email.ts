@@ -5,11 +5,18 @@ import type SMTPTransport from "nodemailer/lib/smtp-transport";
  * Email delivery adapter over SMTP (nodemailer).
  * When SMTP_HOST is empty, prints the full message (including links) to the console.
  */
+export interface EmailAttachment {
+  filename: string;
+  content: string;
+  contentType?: string;
+}
+
 export interface EmailMessage {
   to: string;
   subject: string;
   text: string;
   html?: string;
+  attachments?: EmailAttachment[];
   /** Correlation id (delivery log row id) */
   id?: string;
 }
@@ -38,6 +45,9 @@ class ConsoleEmail implements EmailAdapter {
   constructor(private from: string) {}
   async send(msg: EmailMessage): Promise<SendResult> {
     const providerMessageId = `console_${Date.now().toString(36)}`;
+    const attachLine = msg.attachments?.length
+      ? `Attachments: ${msg.attachments.map((a) => `${a.filename} (${a.contentType ?? "application/octet-stream"})`).join(", ")}`
+      : null;
     console.log(
       [
         "---------------- CONSOLE EMAIL ----------------",
@@ -45,6 +55,7 @@ class ConsoleEmail implements EmailAdapter {
         `From:    ${this.from}`,
         `To:      ${msg.to}`,
         `Subject: ${msg.subject}`,
+        ...(attachLine ? [attachLine] : []),
         "-----------------------------------------------",
         msg.text,
         "-----------------------------------------------",
@@ -76,6 +87,11 @@ class SmtpEmail implements EmailAdapter {
       subject: msg.subject,
       text: msg.text,
       html: msg.html,
+      attachments: msg.attachments?.map((a) => ({
+        filename: a.filename,
+        content: a.content,
+        contentType: a.contentType,
+      })),
       headers: msg.id ? { "X-Kivi-Ref": msg.id } : undefined,
     });
     return { providerMessageId: info.messageId || `smtp_${Date.now().toString(36)}` };

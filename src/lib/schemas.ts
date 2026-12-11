@@ -186,6 +186,7 @@ export const zPatientDetails = z.object({
   dob: zDay,
   phone: zPhone.or(z.literal("")),
   email: zEmail.or(z.literal("")),
+  gender: zText(40).optional(),
   message: zText(2000).optional(),
 });
 
@@ -196,7 +197,7 @@ export const zSessionId = z.string().regex(/^[\w-]{6,80}$/);
 
 export const zBookingBody = z.object({
   reasonId: zId,
-  providerId: zId,
+  providerId: z.string().min(1).max(64),
   locationId: zId.optional(),
   start: zWall,
   patientType: zPatientType,
@@ -206,9 +207,14 @@ export const zBookingBody = z.object({
   insurance: zInsurance,
   answers: zAnswers.default({}),
   files: zFiles.default([]),
+  notes: zText(500).optional(),
+  consentAccepted: z.boolean().default(false),
   smsConsent: z.boolean().default(false),
   holdId: zId.optional(),
   sessionId: zSessionId.optional(),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  source: z.enum(["widget", "booking_page", "direct"]).optional(),
+  referrerDomain: zText(200).optional(),
   referrerId: z.string().regex(/^\d{1,9}$/).optional(),
   utm: zUtm.default({}),
   gclid: zText(200).optional(),
