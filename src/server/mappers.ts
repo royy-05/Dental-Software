@@ -517,3 +517,12 @@ export function toAudit(a: Db.AuditLog): AuditEntry {
     after: opt(a.after),
   };
 }
+
+export function normalizePatientInsurance(raw: unknown): { carrier: string; memberId: string; selfPay: boolean } {
+  if (!raw || typeof raw !== "object") return { carrier: "", memberId: "", selfPay: true };
+  const obj = raw as Record<string, unknown>;
+  const carrier = String(obj.carrier ?? obj.carrierName ?? "").trim();
+  const memberId = String(obj.memberId ?? "").trim();
+  const selfPay = typeof obj.selfPay === "boolean" ? obj.selfPay : !carrier;
+  return { carrier, memberId, selfPay };
+}

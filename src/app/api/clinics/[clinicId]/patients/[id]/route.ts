@@ -3,7 +3,7 @@ import { handler, idParams } from "@/server/http";
 import { withTenant } from "@/server/db";
 import { audit } from "@/server/audit";
 import { notFound } from "@/server/errors";
-import { appointmentInclude, json, toAppointment } from "@/server/mappers";
+import { appointmentInclude, json, normalizePatientInsurance, toAppointment } from "@/server/mappers";
 import { zDay, zEmail, zName, zPhone, zText } from "@/lib/schemas";
 
 const params = idParams("id");
@@ -55,7 +55,7 @@ export const GET = handler(
         email: p.email,
         gender: p.gender,
         notes: p.notes,
-        insurance: p.insurance,
+        insurance: normalizePatientInsurance(p.insurance),
         createdAt: p.createdAt.toISOString(),
         updatedAt: p.updatedAt.toISOString(),
         archivedAt: p.archivedAt?.toISOString() ?? null,
@@ -75,7 +75,12 @@ const patchSchema = z
     phone: zPhone.or(z.literal("")),
     gender: zText(30),
     notes: zText(2000),
-    insurance: z.object({ carrierName: zText(120).optional(), memberId: zText(100).optional(), selfPay: z.boolean().optional() }),
+    insurance: z.object({
+      carrier: zText(120).optional(),
+      carrierName: zText(120).optional(),
+      memberId: zText(100).optional(),
+      selfPay: z.boolean().optional(),
+    }),
   })
   .partial();
 
@@ -96,7 +101,7 @@ export const PATCH = handler(
           phone: body.phone !== undefined ? body.phone.trim() : undefined,
           gender: body.gender,
           notes: body.notes,
-          insurance: body.insurance ? json(body.insurance) : undefined,
+          insurance: body.insurance ? json(normalizePatientInsurance(body.insurance)) : undefined,
         },
       });
 
@@ -118,7 +123,7 @@ export const PATCH = handler(
         email: row.email,
         gender: row.gender,
         notes: row.notes,
-        insurance: row.insurance,
+        insurance: normalizePatientInsurance(row.insurance),
         archivedAt: row.archivedAt?.toISOString() ?? null,
       };
     }),

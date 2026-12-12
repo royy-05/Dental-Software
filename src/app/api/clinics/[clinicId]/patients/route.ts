@@ -3,7 +3,7 @@ import { handler } from "@/server/http";
 import { withTenant } from "@/server/db";
 import { audit } from "@/server/audit";
 import { ApiError } from "@/server/errors";
-import { json } from "@/server/mappers";
+import { json, normalizePatientInsurance } from "@/server/mappers";
 import { zDay, zEmail, zName, zPhone, zText } from "@/lib/schemas";
 
 const querySchema = z.object({
@@ -55,7 +55,7 @@ export const GET = handler(
           phone: p.phone,
           gender: p.gender,
           notes: p.notes,
-          insurance: p.insurance,
+          insurance: normalizePatientInsurance(p.insurance),
           createdAt: p.createdAt.toISOString(),
           updatedAt: p.updatedAt.toISOString(),
           archivedAt: p.archivedAt?.toISOString() ?? null,
@@ -77,6 +77,7 @@ const createSchema = z.object({
   notes: zText(2000).default(""),
   insurance: z
     .object({
+      carrier: zText(120).optional(),
       carrierName: zText(120).optional(),
       memberId: zText(100).optional(),
       selfPay: z.boolean().optional(),
@@ -119,7 +120,7 @@ export const POST = handler(
           phone,
           gender: body.gender,
           notes: body.notes,
-          insurance: body.insurance ? json(body.insurance) : undefined,
+          insurance: body.insurance ? json(normalizePatientInsurance(body.insurance)) : undefined,
         },
       });
 
@@ -140,7 +141,7 @@ export const POST = handler(
         phone: row.phone,
         gender: row.gender,
         notes: row.notes,
-        insurance: row.insurance,
+        insurance: normalizePatientInsurance(row.insurance),
         createdAt: row.createdAt.toISOString(),
         archivedAt: null,
         visitCount: 0,
