@@ -80,7 +80,9 @@ export default function ClinicInviteAcceptPage() {
                     defaultName={invite.data.name}
                     cta="Activate clinic account"
                     onSubmit={async ({ password, name }) => {
-                      await api(`/api/auth/invite/${token}`, { body: { password, name } });
+                      const invited = await api<{ ok: boolean; requireTwoFactorSetup?: boolean }>(`/api/auth/invite/${token}`, {
+                        body: { password, name },
+                      });
                       if (invite.data.kind !== "platform") {
                         const res = await signIn("credentials", {
                           email: invite.data.email,
@@ -89,7 +91,7 @@ export default function ClinicInviteAcceptPage() {
                           redirect: false,
                         });
                         if (!res?.error) {
-                          router.push("/clinic/login?setup=2fa");
+                          router.push(invited.requireTwoFactorSetup === false ? "/clinic" : "/clinic/login?setup=2fa");
                           return;
                         }
                       }

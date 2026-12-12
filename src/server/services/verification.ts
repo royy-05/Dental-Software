@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { hmac, safeEqual } from "../auth/crypto";
-import { linkSecret } from "../env";
+import { isTestMode, linkSecret } from "../env";
 import { withTenant, type Tx } from "../db";
 import { ApiError } from "../errors";
 import { enforce } from "../rate-limit";
@@ -21,7 +21,7 @@ export async function sendBookingVerificationCode(
   clinicId: string,
   opts: { email: string; sessionId: string; ip: string },
   now = new Date(),
-): Promise<{ jobs: QueuedJob[]; resendAfterSec: number }> {
+): Promise<{ jobs: QueuedJob[]; resendAfterSec: number; devCode?: string }> {
   const email = opts.email.trim().toLowerCase();
 
   // Rate limits: 20 per IP per hour, 5 per email per hour
@@ -77,7 +77,7 @@ export async function sendBookingVerificationCode(
       },
     });
 
-    return { jobs: [{ messageId: row.id }], resendAfterSec: 60 };
+    return { jobs: [{ messageId: row.id }], resendAfterSec: 60, ...(isTestMode() ? { devCode: code } : {}) };
   });
 }
 

@@ -2,6 +2,7 @@ import { randomBytes } from "crypto";
 import type { Role } from "@/types";
 import { ROLE_LABELS } from "@/types";
 import { qrToSvg } from "@/lib/qr";
+import { isTestMode } from "@/lib/env";
 import { prisma, withPlatform, type Tx } from "../db";
 import { audit, type Actor } from "../audit";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
@@ -299,7 +300,7 @@ export async function acceptInvite(input: { token: string; password: string; nam
             passwordHash,
             passwordChangedAt: now,
             active: true,
-            ...(inv.kind === "platform" ? { platformRole: inv.role, forceTwoFactor: true } : {}),
+            ...(inv.kind === "platform" ? { platformRole: inv.role, forceTwoFactor: !isTestMode() } : {}),
           },
         });
       } else {
@@ -310,7 +311,7 @@ export async function acceptInvite(input: { token: string; password: string; nam
             passwordHash,
             passwordChangedAt: now,
             platformRole: inv.kind === "platform" ? inv.role : null,
-            forceTwoFactor: true,
+            forceTwoFactor: !isTestMode(),
             twoFactor: false,
             active: true,
             invitedAt: inv.createdAt,
@@ -338,7 +339,7 @@ export async function acceptInvite(input: { token: string; password: string; nam
         { action: "Accepted invite and set password", category: "user", target: inv.email, clinicId: inv.clinicId },
       );
     });
-    return { email: inv.email, kind: inv.kind };
+    return { email: inv.email, kind: inv.kind, requireTwoFactorSetup: !isTestMode() };
   }
 
   const row = await prisma.authToken.findUnique({ where: { tokenHash: hash }, include: { user: true } });
@@ -352,7 +353,7 @@ export async function acceptInvite(input: { token: string; password: string; nam
     await tx.authToken.update({ where: { id: row.id }, data: { usedAt: new Date() } });
     await tx.user.update({
       where: { id: row.userId },
-      data: { passwordHash, passwordChangedAt: new Date(), name: input.name?.trim() || row.user.name, forceTwoFactor: true },
+      data: { passwordHash, passwordChangedAt: new Date(), name: input.name?.trim() || row.user.name, forceTwoFactor: !isTestMode() },
     });
     await audit(
       tx,
@@ -360,7 +361,7 @@ export async function acceptInvite(input: { token: string; password: string; nam
       { action: "Accepted invite and set password", category: "user", target: row.user.email },
     );
   });
-  return { email: row.user.email, kind: "platform" };
+  return { email: row.user.email, kind: "platform", requireTwoFactorSetup: !isTestMode() };
 }
 
 export async function requestPasswordReset(email: string, ip: string, opts: { actor?: Actor } = {}) {

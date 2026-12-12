@@ -1,3 +1,4 @@
+import { isTestMode } from "@/lib/env";
 import { prisma } from "./db";
 import { tooMany } from "./errors";
 
@@ -6,6 +7,7 @@ import { tooMany } from "./errors";
  * Returns the count in the current window; throws 429 when `limit` is exceeded.
  */
 export async function hit(key: string, limit: number, windowSec: number): Promise<{ ok: boolean; count: number; retryAfter: number }> {
+  const effectiveLimit = isTestMode() ? limit * 100 : limit;
   const now = Date.now();
   const windowMs = windowSec * 1000;
   const windowStart = new Date(Math.floor(now / windowMs) * windowMs);
@@ -15,7 +17,7 @@ export async function hit(key: string, limit: number, windowSec: number): Promis
     RETURNING count`;
   const count = Number(rows[0]?.count ?? 1);
   const retryAfter = Math.ceil((windowStart.getTime() + windowMs - now) / 1000);
-  return { ok: count <= limit, count, retryAfter };
+  return { ok: count <= effectiveLimit, count, retryAfter };
 }
 
 export async function enforce(key: string, limit: number, windowSec: number): Promise<void> {

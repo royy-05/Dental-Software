@@ -101,7 +101,7 @@ export const publicApi = {
   releaseHold: (slug: string, body: { holdId: string; sessionId: string }) =>
     api(`/api/public/clinics/${slug}/holds`, { method: "DELETE", body: JSON.stringify(body) }),
   sendVerifyCode: (slug: string, body: { email: string; sessionId: string }) =>
-    api<{ ok: true; alreadyVerified: boolean; resendAfterSec: number }>(`/api/public/clinics/${slug}/verify/send`, {
+    api<{ ok: true; alreadyVerified: boolean; resendAfterSec: number; devCode?: string }>(`/api/public/clinics/${slug}/verify/send`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

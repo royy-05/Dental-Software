@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Copy, KeyRound, Laptop, ShieldCheck } from "lucide-react";
+import { Laptop } from "lucide-react";
 import { api, errorMessage } from "@/lib/api/client";
 import { qk, useApiMutation } from "@/lib/api/session";
 import { useAccountInfo } from "@/lib/api/admin";
 import { useClinicContext } from "@/components/clinic/shell";
 import { PageHeader } from "@/components/shared/page-header";
 import { ErrorState, LoadingState } from "@/components/shared/states";
+import { TwoFactorAccountCard } from "@/components/shared/two-factor-account-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,8 +25,6 @@ export default function ClinicAccountPage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pwError, setPwError] = useState<string | null>(null);
-  const [newRecoveryCodes, setNewRecoveryCodes] = useState<string[] | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (accountQ.data?.user.name) setName(accountQ.data.user.name);
@@ -47,15 +46,6 @@ export default function ClinicAccountPage() {
         setConfirmPassword("");
         setPwError(null);
       },
-    },
-  );
-
-  const regenRecovery = useApiMutation(
-    () => api<{ recoveryCodes: string[] }>("/api/auth/2fa/recovery", { method: "POST" }),
-    {
-      invalidate: [["account"]],
-      success: "Generated 10 new single-use recovery codes",
-      onSuccess: (res) => setNewRecoveryCodes(res.recoveryCodes),
     },
   );
 
@@ -120,60 +110,14 @@ export default function ClinicAccountPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-[#E2E5E1]">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-[#0D4F4B]" aria-hidden />
-              Two-factor authentication
-            </CardTitle>
-            <CardDescription>TOTP is mandatory for all clinic accounts.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between rounded-lg border bg-muted/30 p-3 text-sm">
-              <div>
-                <p className="font-medium">Authenticator app</p>
-                <p className="text-xs text-muted-foreground">{recoveryCodesRemaining} unused recovery codes remaining</p>
-              </div>
-              <Badge variant={user.twoFactor ? "success" : "warning"}>{user.twoFactor ? "Enabled" : "Pending setup"}</Badge>
-            </div>
-
-            <Button
-              variant="outline"
-              onClick={() => regenRecovery.mutate()}
-              disabled={regenRecovery.isPending || !user.twoFactor}
-            >
-              <KeyRound className="mr-2 h-4 w-4" aria-hidden />
-              {regenRecovery.isPending ? "Generating..." : "Regenerate 10 recovery codes"}
-            </Button>
-
-            {newRecoveryCodes && (
-              <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold">New single-use codes (store safely, shown once)</p>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(newRecoveryCodes.join("\n"));
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 2000);
-                    }}
-                  >
-                    {copied ? <Check className="mr-1 h-3.5 w-3.5" /> : <Copy className="mr-1 h-3.5 w-3.5" />}
-                    {copied ? "Copied" : "Copy"}
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 font-mono text-xs">
-                  {newRecoveryCodes.map((c) => (
-                    <span key={c} className="rounded bg-background px-2 py-1 text-center">
-                      {c}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <TwoFactorAccountCard
+          twoFactor={user.twoFactor}
+          recoveryCodesRemaining={recoveryCodesRemaining}
+          description="Protect your clinic account with an authenticator app (TOTP)."
+          cardClassName="border-[#E2E5E1]"
+          iconClassName="text-[#0D4F4B]"
+          primaryButtonClassName="bg-[#0D4F4B] hover:bg-[#0B2E2B]"
+        />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">

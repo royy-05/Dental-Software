@@ -2,7 +2,8 @@ import type { PlatformRole, Role } from "@/types";
 import { can, impersonationRole, isPlatformRole, type Permission } from "@/lib/permissions";
 import { prisma, withPlatform } from "../db";
 import { audit, type Actor } from "../audit";
-import { IDLE_TIMEOUT_MS, SESSION_MAX_AGE_SEC } from "./session-constants";
+import { isTestMode } from "@/lib/env";
+import { IDLE_TIMEOUT_MS, SESSION_MAX_AGE_SEC, TEST_MODE_IDLE_TIMEOUT_MS } from "./session-constants";
 
 export { IDLE_TIMEOUT_MS, SESSION_MAX_AGE_SEC };
 
@@ -57,7 +58,7 @@ export async function loadSession(sessionId: string, opts: { ip: string; userAge
 
   const platformSetting = await withPlatform((tx) => tx.platformSetting.findUnique({ where: { id: "platform" } })).catch(() => null);
   const idleMin = Number((platformSetting?.value as { sessionIdleMinutes?: number } | null)?.sessionIdleMinutes ?? 30);
-  const idleMs = Math.max(5, Math.min(120, idleMin)) * 60_000;
+  const idleMs = isTestMode() ? TEST_MODE_IDLE_TIMEOUT_MS : Math.max(5, Math.min(120, idleMin)) * 60_000;
 
   const now = Date.now();
   if (s.expiresAt.getTime() <= now || now - s.lastSeenAt.getTime() > idleMs || !s.user.active) {
@@ -121,7 +122,7 @@ export async function loadSession(sessionId: string, opts: { ip: string; userAge
     memberships: memberships.map((m) => ({ clinicId: m.clinicId, role: m.role as Role })),
     impersonation,
     twoFactor: s.user.twoFactor,
-    needsTwoFactorSetup: (!!platformRole || memberships.length > 0) && !s.user.twoFactor,
+    needsTwoFactorSetup: isTestMode() ? false : (!!platformRole || memberships.length > 0) && !s.user.twoFactor,
     lastReauthAt: (s.lastReauthAt ?? s.createdAt).getTime(),
     ip: opts.ip,
     userAgent: opts.userAgent ?? s.userAgent ?? "",

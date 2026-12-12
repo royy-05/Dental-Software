@@ -2,7 +2,7 @@ import type { Job } from "pg-boss";
 import { newBoss, QUEUES } from "./queue";
 import { deliverEmailLog, deliverMessage, hourlyTick, recordJobRun } from "./deliver";
 import { purgeDeletedClinics } from "./retention";
-import { env } from "../env";
+import { env, isTestMode } from "../env";
 import { log } from "../log";
 import { normalizeDbUrl, prisma } from "../db";
 
@@ -12,6 +12,9 @@ import { normalizeDbUrl, prisma } from "../db";
  */
 async function main() {
   const config = env();
+  if (isTestMode()) {
+    log.warn("TEST_MODE is enabled: 2FA enforcement, lockouts, re-auth, and strict rate limits are relaxed. Set TEST_MODE=false before real clinics.");
+  }
   const boss = newBoss({ connectionString: normalizeDbUrl(config.DATABASE_URL)!, migrate: false, supervise: false });
   boss.on("error", (e: Error) => log.error("pg-boss error", { error: e.message }));
   await boss.start();

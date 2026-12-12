@@ -90,6 +90,11 @@ const envSchema = z.object({
   EMBED_ALLOWED_ORIGINS: z.string().optional().default(""),
   APP_VERSION: z.string().optional().default("0.2.0"),
   PRISMA_LOG: z.string().optional(),
+  TEST_MODE: z
+    .enum(["true", "false"])
+    .optional()
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -149,4 +154,17 @@ export function encryptionKey(): Buffer {
 
 export function publicContactEmail(): string {
   return process.env.PUBLIC_CONTACT_EMAIL || "contact@kivihealth.example.com";
+}
+
+/** Returns true when TEST_MODE="true" to relax security controls during the testing phase. */
+export function isTestMode(): boolean {
+  if (typeof window !== "undefined") return false;
+  if (parsedEnv) return parsedEnv.TEST_MODE;
+  const raw = process.env.TEST_MODE;
+  if (raw === undefined) return false;
+  try {
+    return env().TEST_MODE;
+  } catch {
+    return raw === "true";
+  }
 }

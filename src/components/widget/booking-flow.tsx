@@ -117,6 +117,7 @@ export function BookingFlow({
   // Verification step
   const [verifiedEmail, setVerifiedEmail] = useState<string>("");
   const [verifyCode, setVerifyCode] = useState("");
+  const [devCode, setDevCode] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -360,9 +361,11 @@ export function BookingFlow({
         sessionId: sessionIdRef.current,
       });
       if (res.alreadyVerified) {
+        setDevCode(null);
         setVerifiedEmail(cleanEmail);
         setStep("review");
       } else {
+        setDevCode(res.devCode ?? null);
         setResendCooldown(res.resendAfterSec || 60);
         setStep("verify");
       }
@@ -383,9 +386,11 @@ export function BookingFlow({
         sessionId: sessionIdRef.current,
       });
       if (res.alreadyVerified) {
+        setDevCode(null);
         setVerifiedEmail(email.trim().toLowerCase());
         setStep("review");
       } else {
+        setDevCode(res.devCode ?? null);
         setResendCooldown(res.resendAfterSec || 60);
       }
     } catch (err) {
@@ -409,6 +414,7 @@ export function BookingFlow({
         sessionId: sessionIdRef.current,
         code: verifyCode.trim(),
       });
+      setDevCode(null);
       setVerifiedEmail(email.trim().toLowerCase());
       setStep("review");
     } catch (err) {
@@ -915,6 +921,11 @@ export function BookingFlow({
               onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
               className="mt-1 text-center font-mono text-lg tracking-widest"
             />
+            {devCode && (
+              <p className="mt-1.5 text-center font-mono text-xs text-amber-800">
+                Test mode code: {devCode}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button type="button" variant="outline" size="sm" disabled={resendCooldown > 0 || verifyBusy} onClick={handleResendCode}>

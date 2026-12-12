@@ -3,15 +3,16 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { signOut } from "next-auth/react";
-import { IDLE_TIMEOUT_MS } from "@/server/auth/session-constants";
+import { IDLE_TIMEOUT_MS, TEST_MODE_IDLE_TIMEOUT_MS } from "@/server/auth/session-constants";
 
 /**
  * Client side of the idle timeout. Mirrors the server idle check so an open browser
  * signs out cleanly and redirects to /admin/login.
  */
-export function IdleTimeout() {
+export function IdleTimeout({ testMode = false }: { testMode?: boolean }) {
   const qc = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timeoutMs = testMode ? TEST_MODE_IDLE_TIMEOUT_MS : IDLE_TIMEOUT_MS;
   useEffect(() => {
     const expire = async () => {
       qc.clear();
@@ -20,7 +21,7 @@ export function IdleTimeout() {
     };
     const reset = () => {
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(expire, IDLE_TIMEOUT_MS);
+      timer.current = setTimeout(expire, timeoutMs);
     };
     const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "scroll", "touchstart"];
     events.forEach((e) => window.addEventListener(e, reset, { passive: true }));
@@ -31,6 +32,6 @@ export function IdleTimeout() {
       document.removeEventListener("visibilitychange", reset);
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [qc]);
+  }, [qc, timeoutMs]);
   return null;
 }

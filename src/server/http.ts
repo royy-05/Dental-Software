@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import type { FeatureKey, Role } from "@/types";
 import { can, type Permission } from "@/lib/permissions";
 import { FEATURES } from "@/lib/features";
+import { isTestMode } from "@/lib/env";
 import { auth } from "@/auth";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "./errors";
 import { actorOf, clinicRole, loadSession, type AuthContext } from "./auth/context";
@@ -207,7 +208,7 @@ export function handler<P extends ZodType = ZodType<Record<string, string>>, Q e
         role = authCtx!.platformRole;
       }
 
-      if (spec.requireReauth && authCtx) {
+      if (spec.requireReauth && authCtx && !isTestMode()) {
         if (Date.now() - authCtx.lastReauthAt > REAUTH_MAX_AGE_MS) {
           throw new ApiError(403, "reauth_required", "Confirm your password or 2FA code to perform this action.");
         }

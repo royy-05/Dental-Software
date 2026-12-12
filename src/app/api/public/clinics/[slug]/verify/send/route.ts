@@ -27,6 +27,11 @@ export const POST = handler(
     }
     const r = await sendBookingVerificationCode(clinicId, { email: body.email, sessionId: body.sessionId, ip });
     await enqueueMessages(r.jobs);
-    return { ok: true, alreadyVerified: false, resendAfterSec: r.resendAfterSec };
+    return {
+      ok: true,
+      alreadyVerified: false,
+      resendAfterSec: r.resendAfterSec,
+      ...(r.devCode ? { devCode: r.devCode } : {}),
+    };
   },
 );

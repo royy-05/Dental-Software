@@ -1,4 +1,5 @@
 import type { Role } from "@/types";
+import { isTestMode } from "@/lib/env";
 import { prisma, withPlatform } from "../db";
 import { audit } from "../audit";
 import { hit, LIMITS } from "../rate-limit";
@@ -45,7 +46,8 @@ export async function attemptLogin(input: {
     }).catch(() => undefined);
     return { ok: false, code: "invalid" };
   }
-  if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+  const testMode = isTestMode();
+  if (!testMode && user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
     await withPlatform(async (tx) => {
       await tx.loginAttempt.create({
         data: { userId: user.id, email, ip: input.ip, userAgent: input.userAgent, success: false, reason: "locked" },
@@ -56,7 +58,7 @@ export async function attemptLogin(input: {
 
   const recordFail = async (code: LoginFailure, reason: string) => {
     const failed = user.failedLogins + 1;
-    const lockedUntil = failed >= LOCK_AFTER ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null;
+    const lockedUntil = !testMode && failed >= LOCK_AFTER ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null;
     await withPlatform(async (tx) => {
       await tx.user.update({ where: { id: user.id }, data: { failedLogins: failed, lockedUntil } });
       await tx.loginAttempt.create({
@@ -168,7 +170,13 @@ export async function attemptLogin(input: {
         action: "Logged in",
         category: "login",
         target: user.platformRole ? "Super admin panel" : "Clinic panel",
-        details: usedRecoveryCodeId ? "Password + recovery code" : user.twoFactor ? "Password + 2FA" : "Password (2FA setup required)",
+        details: usedRecoveryCodeId
+          ? "Password + recovery code"
+          : user.twoFactor
+            ? "Password + 2FA"
+            : testMode
+              ? "Password (test mode)"
+              : "Password (2FA setup required)",
       },
     );
 

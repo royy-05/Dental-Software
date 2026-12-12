@@ -96,9 +96,11 @@ export const CLINIC_NAV: ClinicNavItem[] = [
 
 export function ClinicShell({
   clinic,
+  testMode = false,
   children,
 }: {
   clinic: ClinicShellInfo;
+  testMode?: boolean;
   children: React.ReactNode;
 }) {
   const path = usePathname();
@@ -230,7 +232,7 @@ export function ClinicShell({
   return (
     <ClinicContext.Provider value={{ ...clinic, role: activeRole }}>
       <div className="flex min-h-screen bg-[#F7F6F2] text-[#1A2B2A]">
-        <IdleTimeout />
+        <IdleTimeout testMode={testMode} />
         <ReauthHost />
         <aside className="sticky top-0 hidden h-screen w-60 shrink-0 bg-[#0B2E2B] p-3 lg:block">{navContent}</aside>
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>

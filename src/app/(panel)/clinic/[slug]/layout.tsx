@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { resolveClinicSlugForUser } from "@/server/services/clinic-slug";
 import { ClinicShell } from "@/components/clinic/shell";
+import { isTestMode } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export default async function ClinicSlugLayout({
 
   return (
     <ClinicShell
+      testMode={isTestMode()}
       clinic={{
         clinicId: resolved.data.clinic.id,
         slug: resolved.data.clinic.slug,
