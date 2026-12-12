@@ -1,6 +1,6 @@
 # Production Deployment Guide (Ubuntu 24.04 VPS)
 
-This guide deploys Kivi Health on a single Ubuntu 24.04 server with Docker Compose, PostgreSQL 16, automatic HTTPS via Caddy, and daily database backups.
+This guide deploys Kivi Health on a single Ubuntu 24.04 server with Docker Compose, PostgreSQL 16, daily database backups, and either an existing host Nginx reverse proxy or the optional bundled Caddy service.
 
 ## 1. Point DNS and open firewall ports
 
@@ -76,10 +76,16 @@ Run this once on a fresh server to migrate the database, seed the 3 plans and Su
 
 ## 6. Start or update the deployment
 
-Run the deploy script to pull updates, build the image, apply migrations, sync job queues, and start all containers (`db`, `app`, `worker`, `caddy`, `backup`):
+Run the deploy script to pull updates, build the image, apply migrations, sync job queues, and start the core containers (`db`, `app`, `worker`, `backup`):
 
 ```bash
 ./scripts/deploy.sh
+```
+
+The `app` service binds to `127.0.0.1:3200` on the host by default (override with `APP_BIND` if needed). If your VPS does not already run Nginx and you want Docker Compose to run Caddy for automatic HTTPS on ports 80/443, start the `caddy` profile as well:
+
+```bash
+docker compose -f docker-compose.prod.yml --profile caddy up -d
 ```
 
 Check running containers:
@@ -89,6 +95,40 @@ docker compose -f docker-compose.prod.yml ps
 ```
 
 Open `https://YOUR_DOMAIN/admin/login`, sign in with `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD`, and scan the 2FA QR code to complete setup.
+
+## Running behind existing Nginx
+
+By default, `caddy` is placed under `profiles: ["caddy"]` so it does not conflict with a host Nginx server on ports 80 and 443, and `app` is published only on loopback (`127.0.0.1:3200`).
+
+Add an Nginx site configuration (for example `/etc/nginx/sites-available/kivi-health`) proxying to `127.0.0.1:3200`:
+
+```nginx
+server {
+    listen 80;
+    server_name booking.yourdomain.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:3200;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+Enable the site, reload Nginx, and issue a TLS certificate with Certbot:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/kivi-health /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d booking.yourdomain.com
+```
+
+Keep `TRUST_PROXY="true"`, `TRUST_PROXY_HOPS="1"`, and `AUTH_TRUST_HOST="true"` in `.env.production` so Kivi Health reads client IPs and the HTTPS origin from Nginx's forwarded headers.
 
 ## 7. View logs
 

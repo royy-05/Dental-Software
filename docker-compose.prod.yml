@@ -32,6 +32,8 @@ services:
         condition: service_healthy
     expose:
       - "3000"
+    ports:
+      - "${APP_BIND:-127.0.0.1:3200}:3000"
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/robots.txt').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s
@@ -58,6 +60,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    profiles: ["caddy"]
     restart: unless-stopped
     env_file:
       - .env.production
