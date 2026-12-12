@@ -88,7 +88,7 @@ export default auth(async (req) => {
   if (!FEATURES.widget && pathname.startsWith("/widget")) {
     return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
   }
-  if (!FEATURES.embedDemo && pathname === "/embed-demo") {
+  if ((!FEATURES.embedDemo || process.env.NODE_ENV === "production" || process.env.DEMO_MODE === "false") && pathname === "/embed-demo") {
     return applySecurityHeaders(NextResponse.rewrite(new URL("/_feature-disabled", req.nextUrl.origin), { status: 404 }), pathname);
   }
 

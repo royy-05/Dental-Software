@@ -10,6 +10,15 @@ import { hashPassword } from "../src/server/auth/password";
 
 const BASE = (process.env.APP_BASE_URL ?? "http://127.0.0.1:3000").replace(/\/$/, "");
 const KEEP = process.argv.includes("--keep");
+
+{
+  const host = new URL(BASE).hostname;
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  if (process.env.NODE_ENV === "production" || process.env.DEMO_MODE === "false" || !isLocal) {
+    console.error("Refusing to run scripts/qa-api.ts in production or against a non-local APP_BASE_URL.");
+    process.exit(1);
+  }
+}
 const ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL!;
 const ADMIN_PASS = process.env.SUPER_ADMIN_PASSWORD!;
 const QA_PASS = "Qa-Passw0rd-2026!";
@@ -20,9 +29,9 @@ pool.on("error", () => undefined);
 
 function extractLinkToken(text: string, prefix: string): string {
   const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = text.match(new RegExp(`${escaped}/([A-Za-z0-9_-]{20,})`));
+    const m = text.match(new RegExp(`${escaped}/([A-Za-z0-9_.-]{20,})`));
   if (!m) throw new Error(`Could not find token after ${prefix} in email:\n${text}`);
-  return m[1];
+  return m[1].replace(/\.+$/, "");
 }
 
 function extractSixDigitCode(text: string): string {

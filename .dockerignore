@@ -1,0 +1,15 @@
+node_modules
+.next
+out
+.git
+.env
+.env.*
+!.env.example
+!.env.production.example
+backups
+coverage
+playwright-report
+test-results
+*.tsbuildinfo
+scripts/qa-api.ts
+scripts/dev-totp.ts

@@ -6,7 +6,7 @@ import { notFound } from "@/server/errors";
 export const GET = handler(
   { summary: "Live active clinics list for internal /embed-demo (non-production only)", access: { kind: "public", rateLimit: "publicReadPerIp" } },
   async () => {
-    if (process.env.NODE_ENV === "production" || !FEATURES.embedDemo) {
+    if (process.env.NODE_ENV === "production" || process.env.DEMO_MODE === "false" || !FEATURES.embedDemo) {
       throw notFound("Endpoint");
     }
 

@@ -2,6 +2,9 @@
   "name": "kivi-health-booking",
   "version": "0.1.0",
   "private": true,
+  "prisma": {
+    "seed": "tsx -r ./scripts/env.cjs prisma/seed.ts"
+  },
   "scripts": {
     "setup": "node scripts/setup.cjs",
     "dev": "next dev",
