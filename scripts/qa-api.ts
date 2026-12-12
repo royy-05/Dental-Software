@@ -182,7 +182,7 @@ export async function cleanupQaData() {
 }
 
 async function waitForServer() {
-  for (let i = 0; i < 180; i++) {
+  for (let i = 0; i < 240; i++) {
     try {
       const r = await fetch(`${BASE}/robots.txt`);
       if (r.status > 0) return;
