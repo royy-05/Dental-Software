@@ -38,13 +38,27 @@ export default function EmbedDemoPage() {
     const inlineHost = document.getElementById("kivi-inline-host");
     if (!inlineHost) return;
     inlineHost.innerHTML = "";
-    const script = document.createElement("script");
-    script.src = `${origin}/embed.js`;
-    script.async = true;
-    script.setAttribute("data-clinic", slug);
-    script.setAttribute("data-mode", "inline");
-    script.setAttribute("data-target", "#kivi-inline-host");
-    inlineHost.appendChild(script);
+    document.querySelectorAll("[data-kivi-demo-script]").forEach((el) => el.remove());
+    document.querySelectorAll('button[aria-label="Book Online"]').forEach((el) => el.remove());
+
+    const makeScript = (attrs: Record<string, string>) => {
+      const script = document.createElement("script");
+      script.src = `${origin}/embed.js`;
+      script.async = true;
+      script.setAttribute("data-kivi-demo-script", "1");
+      script.setAttribute("data-clinic", slug);
+      for (const [k, v] of Object.entries(attrs)) script.setAttribute(k, v);
+      return script;
+    };
+
+    inlineHost.appendChild(makeScript({ "data-mode": "inline", "data-target": "#kivi-inline-host" }));
+    document.body.appendChild(makeScript({ "data-mode": "popup", "data-target": "[data-kivi-demo-popup]" }));
+    document.body.appendChild(makeScript({ "data-mode": "button", "data-button-text": "Book Online", "data-color": "#0D4F4B" }));
+
+    return () => {
+      document.querySelectorAll("[data-kivi-demo-script]").forEach((el) => el.remove());
+      document.querySelectorAll('button[aria-label="Book Online"]').forEach((el) => el.remove());
+    };
   }, [slug, origin]);
 
   const inlineSnippet = `<div id="kivi-booking"></div>\n<script src="${origin}/embed.js" data-clinic="${slug || "your-clinic-slug"}" data-mode="inline" data-target="#kivi-booking" async></script>`;
@@ -93,11 +107,16 @@ export default function EmbedDemoPage() {
               onChange={(e) => setSlug(e.target.value.trim().toLowerCase())}
             />
             {slug && (
-              <Button asChild variant="outline" size="sm">
-                <Link href={`/book/${slug}`} target="_blank">
-                  Open /book/{slug}
-                </Link>
-              </Button>
+              <>
+                <Button type="button" data-kivi-demo-popup size="sm" className="bg-[#0D4F4B] hover:bg-[#0B2E2B]">
+                  Test Popup Modal
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/book/${slug}`} target="_blank">
+                    Open /book/{slug}
+                  </Link>
+                </Button>
+              </>
             )}
           </CardContent>
         </Card>

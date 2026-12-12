@@ -148,7 +148,6 @@ export function getSlotsForDay(day: Date, ctx: SlotContext, nowMs: number = Date
   if (ctx.holidays.some((h) => h.date === dk)) return [];
   const wd = d0.getDay() as Weekday;
   const clinicDay = ctx.clinicHours[wd];
-  if (!clinicDay?.enabled) return [];
   if (!ctx.staffOverride && rules.dailyCap > 0 && countBookingsOnDay(ctx.appointments, d0, ctx.ignoreAppointmentId) >= rules.dailyCap) return [];
 
   const noticeHours = reason.noticeOverrideHours ?? rules.minNoticeHours;
@@ -186,9 +185,9 @@ export function getSlotsForDay(day: Date, ctx: SlotContext, nowMs: number = Date
         (h) => h.providerId === p.id && h.weekday === wd && (ctx.locationId ? h.locationId === ctx.locationId || !h.locationId : !h.locationId),
       );
       windows = scoped
-        .map((h) => ({ startMin: Math.max(hm(h.start), hm(clinicDay.start)), endMin: Math.min(hm(h.end), hm(clinicDay.end)) }))
+        .map((h) => ({ startMin: hm(h.start), endMin: hm(h.end) }))
         .filter((w) => w.startMin < w.endMin);
-    } else {
+    } else if (clinicDay?.enabled) {
       const ph = p.weeklyHours[wd];
       if (ph?.enabled) {
         windows = [{ startMin: Math.max(hm(ph.start), hm(clinicDay.start)), endMin: Math.min(hm(ph.end), hm(clinicDay.end)) }].filter((w) => w.startMin < w.endMin);

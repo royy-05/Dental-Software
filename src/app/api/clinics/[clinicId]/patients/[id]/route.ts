@@ -47,19 +47,19 @@ export const GET = handler(
       const history = mapped.filter((a) => a.start < nowIso || ["cancelled", "declined"].includes(a.status));
 
       return {
-        patient: {
-          id: p.id,
-          firstName: p.firstName,
-          lastName: p.lastName,
-          dob: p.dob,
-          phone: p.phone,
-          email: p.email,
-          gender: p.gender,
-          notes: p.notes,
-          insurance: p.insurance,
-          createdAt: p.createdAt.toISOString(),
-          archivedAt: p.archivedAt?.toISOString() ?? null,
-        },
+        id: p.id,
+        firstName: p.firstName,
+        lastName: p.lastName,
+        dob: p.dob,
+        phone: p.phone,
+        email: p.email,
+        gender: p.gender,
+        notes: p.notes,
+        insurance: p.insurance,
+        createdAt: p.createdAt.toISOString(),
+        updatedAt: p.updatedAt.toISOString(),
+        archivedAt: p.archivedAt?.toISOString() ?? null,
+        appointments: mapped,
         upcoming,
         history,
       };

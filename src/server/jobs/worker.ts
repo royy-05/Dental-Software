@@ -4,7 +4,7 @@ import { deliverEmailLog, deliverMessage, hourlyTick, recordJobRun } from "./del
 import { purgeDeletedClinics } from "./retention";
 import { env } from "../env";
 import { log } from "../log";
-import { prisma } from "../db";
+import { normalizeDbUrl, prisma } from "../db";
 
 /**
  * Background worker: `npm run worker`.
@@ -12,7 +12,7 @@ import { prisma } from "../db";
  */
 async function main() {
   const config = env();
-  const boss = newBoss({ connectionString: config.DATABASE_URL, migrate: false, supervise: false });
+  const boss = newBoss({ connectionString: normalizeDbUrl(config.DATABASE_URL)!, migrate: false, supervise: false });
   boss.on("error", (e: Error) => log.error("pg-boss error", { error: e.message }));
   await boss.start();
 

@@ -15,9 +15,20 @@ export type Tx = Prisma.TransactionClient;
 
 const globalForPrisma = globalThis as unknown as { __kiviPrisma?: PrismaClient };
 
+export function normalizeDbUrl(url?: string): string | undefined {
+  const raw = url ?? process.env.DATABASE_URL;
+  if (!raw) return undefined;
+  // On Windows, localhost can resolve to ::1 whose Docker Desktop WSL2 relay stalls; force IPv4 127.0.0.1.
+  if (process.platform === "win32") {
+    return raw.replace(/@localhost:/g, "@127.0.0.1:").replace(/:\/\/localhost:/g, "://127.0.0.1:");
+  }
+  return raw;
+}
+
 export function createPrismaClient(url?: string): PrismaClient {
+  const normalized = normalizeDbUrl(url);
   return new PrismaClient({
-    ...(url ? { datasourceUrl: url } : {}),
+    ...(normalized ? { datasourceUrl: normalized } : {}),
     log: process.env.PRISMA_LOG === "1" ? ["query", "warn", "error"] : ["error"],
   });
 }
@@ -38,7 +49,7 @@ async function scoped<T>(scope: "tenant" | "platform", clinicId: string | null, 
       await tx.$executeRaw`SELECT set_config('app.scope', ${scope}, true), set_config('app.clinic_id', ${clinicId ?? ""}, true)`;
       return fn(tx);
     },
-    { timeout: opts.timeoutMs ?? 15_000, maxWait: 10_000, isolationLevel: opts.isolationLevel },
+    { timeout: opts.timeoutMs ?? 30_000, maxWait: 15_000, isolationLevel: opts.isolationLevel },
   );
 }
 

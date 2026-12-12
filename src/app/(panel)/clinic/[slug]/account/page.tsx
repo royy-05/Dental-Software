@@ -37,7 +37,7 @@ export default function ClinicAccountPage() {
   );
 
   const changePw = useApiMutation(
-    () => api("/api/auth/password/change", { method: "POST", body: { currentPassword, newPassword } }),
+    () => api("/api/auth/password/change", { method: "POST", body: { current: currentPassword, next: newPassword } }),
     {
       invalidate: [["account"]],
       success: "Password changed and other sessions revoked",

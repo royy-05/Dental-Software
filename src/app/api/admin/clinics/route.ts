@@ -75,6 +75,7 @@ export const GET = handler(
                 email: r.invites[0].email,
                 name: r.invites[0].name,
                 expiresAt: r.invites[0].expiresAt.toISOString(),
+                expired: r.invites[0].expiresAt.getTime() < Date.now(),
               }
             : null,
         })),

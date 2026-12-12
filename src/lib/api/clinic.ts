@@ -227,7 +227,10 @@ export function usePatients(q = "", includeDeleted = false) {
   }).toString();
   return useQuery({
     queryKey: qk.clinicRes(clinicId, "patients", q, includeDeleted),
-    queryFn: () => api<ClinicPatientItem[]>(`/api/clinics/${clinicId}/patients${qs ? `?${qs}` : ""}`),
+    queryFn: async () => {
+      const res = await api<ClinicPatientItem[] | { items: ClinicPatientItem[] }>(`/api/clinics/${clinicId}/patients${qs ? `?${qs}` : ""}`);
+      return Array.isArray(res) ? res : (res.items ?? []);
+    },
     enabled: !!clinicId,
     staleTime: 15_000,
   });

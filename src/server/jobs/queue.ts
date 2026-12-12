@@ -1,4 +1,5 @@
 import { PgBoss } from "pg-boss";
+import { normalizeDbUrl } from "../db";
 import { log } from "../log";
 import type { QueuedJob } from "../services/notify";
 
@@ -17,8 +18,10 @@ export const QUEUES = {
   purgeDeletedClinics: "purge-deleted-clinics",
 } as const;
 
-let boss: PgBoss | null = null;
-let starting: Promise<PgBoss | null> | null = null;
+const globalForBoss = globalThis as unknown as {
+  __kiviBoss?: PgBoss | null;
+  __kiviBossStarting?: Promise<PgBoss | null> | null;
+};
 
 export function newBoss(opts: { connectionString: string; migrate: boolean; supervise?: boolean }): PgBoss {
   return new PgBoss({
@@ -31,23 +34,23 @@ export function newBoss(opts: { connectionString: string; migrate: boolean; supe
 }
 
 export async function getBoss(): Promise<PgBoss | null> {
-  if (boss) return boss;
-  if (!starting) {
-    starting = (async () => {
+  if (globalForBoss.__kiviBoss) return globalForBoss.__kiviBoss;
+  if (!globalForBoss.__kiviBossStarting) {
+    globalForBoss.__kiviBossStarting = (async () => {
       try {
-        const b = newBoss({ connectionString: process.env.DATABASE_URL!, migrate: false, supervise: false });
+        const b = newBoss({ connectionString: normalizeDbUrl(process.env.DATABASE_URL)!, migrate: false, supervise: false });
         b.on("error", (e: Error) => log.error("pg-boss error", { error: e.message }));
         await b.start();
-        boss = b;
+        globalForBoss.__kiviBoss = b;
         return b;
       } catch (e) {
         log.warn("Job queue unavailable; the worker sweep will deliver queued messages", { error: e instanceof Error ? e.message : String(e) });
-        starting = null;
+        globalForBoss.__kiviBossStarting = null;
         return null;
       }
     })();
   }
-  return starting;
+  return globalForBoss.__kiviBossStarting;
 }
 
 export async function enqueueMessages(jobs: QueuedJob[]): Promise<void> {
@@ -68,9 +71,9 @@ export async function enqueueMessages(jobs: QueuedJob[]): Promise<void> {
 }
 
 export async function stopBoss() {
-  if (boss) {
-    await boss.stop({ graceful: true, timeout: 5000 });
-    boss = null;
-    starting = null;
+  if (globalForBoss.__kiviBoss) {
+    await globalForBoss.__kiviBoss.stop({ graceful: true, timeout: 5000 });
+    globalForBoss.__kiviBoss = null;
+    globalForBoss.__kiviBossStarting = null;
   }
 }

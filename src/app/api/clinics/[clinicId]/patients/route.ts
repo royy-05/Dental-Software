@@ -57,8 +57,10 @@ export const GET = handler(
           notes: p.notes,
           insurance: p.insurance,
           createdAt: p.createdAt.toISOString(),
+          updatedAt: p.updatedAt.toISOString(),
           archivedAt: p.archivedAt?.toISOString() ?? null,
           visitCount: p._count.appointments,
+          _count: { appointments: p._count.appointments },
           lastVisitStart: p.appointments[0]?.start.toISOString().slice(0, 16) ?? null,
         })),
       };

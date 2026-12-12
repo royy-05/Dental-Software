@@ -20,7 +20,8 @@
     "db:reset": "node scripts/db-reset.cjs",
     "worker": "tsx -r ./scripts/env.cjs src/server/jobs/worker.ts",
     "postinstall": "prisma generate",
-    "docs:api": "tsx -r ./scripts/env.cjs scripts/docs-api.ts"
+    "docs:api": "tsx -r ./scripts/env.cjs scripts/docs-api.ts",
+    "qa:api": "tsx -r ./scripts/env.cjs scripts/qa-api.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -49,7 +50,7 @@
     "lucide-react": "^1.68.0",
     "next": "^15.5.29",
     "next-auth": "^5.0.0-beta.32",
-    "nodemailer": "^6.10.1",
+    "nodemailer": "^7.0.13",
     "pg": "^8.23.1",
     "pg-boss": "^12.38.0",
     "react": "^19.1.1",

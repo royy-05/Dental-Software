@@ -23,6 +23,7 @@ export const GET = handler(
           lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
         },
         unusedRecoveryCodes: unusedCodes,
+        recoveryCodesRemaining: unusedCodes,
         sessions: sessions.map((s) => ({
           id: s.id,
           ip: s.ip ?? "unknown",
@@ -30,6 +31,7 @@ export const GET = handler(
           createdAt: s.createdAt.toISOString(),
           lastSeenAt: s.lastSeenAt.toISOString(),
           expiresAt: s.expiresAt.toISOString(),
+          current: s.id === auth.sessionId,
           isCurrent: s.id === auth.sessionId,
         })),
       };
