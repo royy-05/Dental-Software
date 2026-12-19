@@ -61,3 +61,21 @@ All demo users share the password configured in `DEMO_PASSWORD` (minimum 12 char
 
 - **Provider-insurance links**: there is no `ProviderInsurance` join table in `prisma/schema.prisma`, so insurance carriers are seeded at clinic level only (`ClinicInsurance`).
 - **SMS and WhatsApp**: messaging remains email-only.
+
+## Running the demo seed in Docker
+
+The production Docker image includes `scripts/`, `prisma/`, `prisma.config.ts`, `tsx`, and the `prisma` CLI (without `.env` files or `demo-credentials.txt`).
+
+Seed or refresh demo data inside the worker container:
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm -T worker npm run demo:seed
+```
+
+Reset demo data (deletes only demo rows):
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm -T worker npm run demo:reset -- --yes
+```
+
+Use `DEMO_CREDENTIALS_FILE` if you want `demo:seed` to write credentials to a custom writable path (default `./demo-credentials.txt`). The full login table is always printed to stdout.
