@@ -93,6 +93,7 @@ export function toUser(u: UserWithMemberships): User {
     active: u.active,
     invitedAt: iso(u.invitedAt),
     lockedUntil: iso(u.lockedUntil),
+    isDemo: u.isDemo,
   };
 }
 
@@ -153,6 +154,7 @@ export function toClinic(c: ClinicRow): Clinic {
     trialEndsAt: iso(c.trialEndsAt),
     deletedAt: iso(c.deletedAt),
     retentionDays: c.retentionDays ?? undefined,
+    isDemo: c.isDemo,
   } as Clinic;
 }
 

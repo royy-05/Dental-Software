@@ -191,6 +191,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <Menu className="h-5 w-5" />
           </Button>
           <Badge variant={platformRole === "super_admin" ? "default" : "info"}>{ROLE_LABELS[platformRole]}</Badge>
+          {user.isDemo && (
+            <Badge variant="warning" className="text-[11px] font-medium">
+              Demo data
+            </Badge>
+          )}
           {maintenance && <Badge variant="warning">Maintenance</Badge>}
           <div className="ml-auto flex items-center gap-2">
             <DropdownMenu>

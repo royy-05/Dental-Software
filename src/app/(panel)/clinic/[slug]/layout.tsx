@@ -28,6 +28,7 @@ export default async function ClinicSlugLayout({
         slug: resolved.data.clinic.slug,
         clinicName: resolved.data.clinic.name,
         role: resolved.data.role,
+        isDemo: resolved.data.clinic.isDemo,
       }}
     >
       {children}

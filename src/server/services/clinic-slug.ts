@@ -13,6 +13,7 @@ export interface ResolvedClinicSlug {
     timeZone: string;
     currency: string;
     logoUrl: string | null;
+    isDemo: boolean;
   };
   role: Role;
   auth: AuthContext;
@@ -47,7 +48,7 @@ export async function resolveClinicSlugForUser(rawSlug: string): Promise<SlugLoo
     let redirectedFromOldSlug = false;
     let clinic = await tx.clinic.findUnique({
       where: { slug: normalized },
-      select: { id: true, name: true, slug: true, specialty: true, status: true, deletedAt: true, timeZone: true, currency: true, logoUrl: true },
+      select: { id: true, name: true, slug: true, specialty: true, status: true, deletedAt: true, timeZone: true, currency: true, logoUrl: true, isDemo: true },
     });
 
     if (!clinic) {
@@ -55,7 +56,7 @@ export async function resolveClinicSlugForUser(rawSlug: string): Promise<SlugLoo
         where: { oldSlug: normalized },
         include: {
           clinic: {
-            select: { id: true, name: true, slug: true, specialty: true, status: true, deletedAt: true, timeZone: true, currency: true, logoUrl: true },
+            select: { id: true, name: true, slug: true, specialty: true, status: true, deletedAt: true, timeZone: true, currency: true, logoUrl: true, isDemo: true },
           },
         },
       });
@@ -89,6 +90,7 @@ export async function resolveClinicSlugForUser(rawSlug: string): Promise<SlugLoo
           timeZone: clinic.timeZone,
           currency: clinic.currency,
           logoUrl: clinic.logoUrl,
+          isDemo: clinic.isDemo,
         },
         role,
         auth: ctx,

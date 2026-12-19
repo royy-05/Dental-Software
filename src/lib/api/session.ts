@@ -21,6 +21,7 @@ export interface MeClinic {
   currency?: string;
   timeZone?: string;
   logoUrl?: string | null;
+  isDemo?: boolean;
   role: Role;
   permissions: Permission[];
 }

@@ -32,6 +32,7 @@ export interface User {
   active: boolean;
   invitedAt?: string;
   lockedUntil?: string;
+  isDemo?: boolean;
 }
 
 // ---------- Clinic ----------
@@ -174,6 +175,7 @@ export interface Clinic {
   trialEndsAt?: string;
   deletedAt?: string; // soft delete, restorable for 30 days
   retentionDays?: number; // patient data retention (7); undefined = keep
+  isDemo?: boolean;
 }
 
 export interface ClinicGroup {

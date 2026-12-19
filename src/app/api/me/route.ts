@@ -25,6 +25,7 @@ export const GET = handler(
           currency: true,
           timeZone: true,
           logoUrl: true,
+          isDemo: true,
         },
         orderBy: { name: "asc" },
       });

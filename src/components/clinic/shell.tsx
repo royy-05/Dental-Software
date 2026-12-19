@@ -55,6 +55,7 @@ export interface ClinicShellInfo {
   slug: string;
   clinicName: string;
   role: Role;
+  isDemo?: boolean;
 }
 
 const ClinicContext = createContext<ClinicShellInfo | null>(null);
@@ -271,6 +272,11 @@ export function ClinicShell({
               <Badge variant={activeRole === "clinic_owner" ? "default" : "info"} className="hidden sm:inline-flex">
                 {ROLE_LABELS[activeRole]}
               </Badge>
+              {(user.isDemo || clinic.isDemo) && (
+                <Badge variant="warning" className="text-[11px] font-medium">
+                  Demo data
+                </Badge>
+              )}
             </div>
 
             <div className="ml-auto flex items-center gap-2">
