@@ -9,6 +9,8 @@ import { defaultClinicSettings, defaultInsuranceSettings } from "../src/lib/clin
 import { PHASE_C_TEMPLATE_DEFAULTS } from "../src/lib/notify";
 import { json } from "../src/server/mappers";
 import { assertDemoEnvGuards, assertDemoNotMixed } from "../src/server/demo/guards";
+import { DemoSchedule } from "../src/server/demo/schedule";
+import { formatDemoError, type DemoErrorContext } from "../src/server/demo/errors";
 import {
   APPOINTMENT_NOTES,
   buildDemoFlow,
@@ -33,6 +35,25 @@ import type { Source, StepKey } from "../src/types";
 
 const BASE_URL = (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
+const DEMO_INVOICES_BY_CLINIC: Record<
+  string,
+  { number: string; amount: number; currency: string; status: string; issuedDaysAgo: number; dueDaysAgo: number; paidDaysAgo: number | null; notes: string }[]
+> = {
+  demo_clinic_brightsmile: [
+    { number: "DEMO-INV-1001", amount: 1299, currency: "AED", status: "paid", issuedDaysAgo: 45, dueDaysAgo: 30, paidDaysAgo: 32, notes: "Monthly Scale subscription" },
+    { number: "DEMO-INV-1002", amount: 1299, currency: "AED", status: "open", issuedDaysAgo: 5, dueDaysAgo: -10, paidDaysAgo: null, notes: "Current billing cycle" },
+  ],
+  demo_clinic_palmfamily: [
+    { number: "DEMO-INV-1003", amount: 699, currency: "AED", status: "overdue", issuedDaysAgo: 40, dueDaysAgo: 12, paidDaysAgo: null, notes: "Follow-up reminder queued" },
+  ],
+  demo_clinic_motionphysio: [
+    { number: "DEMO-INV-1004", amount: 699, currency: "AED", status: "overdue", issuedDaysAgo: 36, dueDaysAgo: 8, paidDaysAgo: null, notes: "Awaiting bank transfer" },
+  ],
+  demo_clinic_clearskin: [
+    { number: "DEMO-INV-1005", amount: 14999, currency: "INR", status: "paid", issuedDaysAgo: 28, dueDaysAgo: 13, paidDaysAgo: 15, notes: "Monthly Scale plan (India)" },
+  ],
+};
+
 function parseHm(hm: string): number {
   const [h, m] = hm.split(":").map(Number);
   return (h ?? 9) * 60 + (m ?? 0);
@@ -42,6 +63,11 @@ function toHm(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function monthKeyOffset(base: Date, monthsBack: number): string {
+  const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() - monthsBack, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 function makeUniquePatients(rng: ReturnType<typeof createRng>, clinic: DemoClinicSeed) {
@@ -100,12 +126,24 @@ function makeUniquePatients(rng: ReturnType<typeof createRng>, clinic: DemoClini
 }
 
 async function main() {
+  const errCtx: DemoErrorContext = { step: "guards" };
   const { dbUrl, demoPassword, demoTotpSecret } = assertDemoEnvGuards({ requirePassword: true });
   const client = createPrismaClient(dbUrl);
   const started = Date.now();
 
   try {
+    errCtx.step = "mixed-database check";
     await assertDemoNotMixed(client);
+
+    // Detect any existing (including partially seeded) demo clinics before proceeding
+    errCtx.step = "detect existing demo clinics";
+    const existingDemoClinics = await client.clinic.findMany({
+      where: { isDemo: true },
+      select: { id: true, name: true },
+    });
+    if (existingDemoClinics.length > 0) {
+      console.log(`Found ${existingDemoClinics.length} existing demo clinic(s); they will be cleanly refreshed.`);
+    }
 
     const rng = createRng(20261219);
     const now = new Date();
@@ -116,10 +154,13 @@ async function main() {
 
     const credentials: { email: string; role: string; clinic: string; url: string }[] = [];
     let greenfieldInviteUrl = "";
+    const populatedClinicIds: string[] = [];
 
+    // Phase 1: Platform-level demo setup in its own transaction
+    errCtx.clinic = "platform";
+    errCtx.step = "platform setup";
     await withPlatform(
       async (tx) => {
-        // 1. Demo plans (separate demo_* ids so demo:reset never touches real plans)
         for (const p of DEMO_PLANS) {
           await tx.plan.upsert({
             where: { id: p.id },
@@ -143,7 +184,6 @@ async function main() {
           });
         }
 
-        // 2. Global libraries (deterministic demo_* ids)
         for (const r of DEMO_LIBRARY_REASONS) {
           await tx.libraryReason.upsert({
             where: { id: r.id },
@@ -151,13 +191,16 @@ async function main() {
             update: r,
           });
         }
+
+        // Upsert by unique carrier name to avoid insurance_carriers_name_key conflicts
         for (const c of DEMO_CARRIERS) {
           await tx.insuranceCarrier.upsert({
-            where: { id: c.id },
+            where: { name: c.name },
             create: c,
-            update: c,
+            update: { category: c.category, archived: false },
           });
         }
+
         for (const t of DEMO_GLOBAL_TEMPLATES) {
           await tx.messageTemplate.upsert({
             where: { id: t.id },
@@ -182,7 +225,6 @@ async function main() {
           });
         }
 
-        // 3. Demo clinic group
         await tx.clinicGroup.upsert({
           where: { id: DEMO_GROUP_ID },
           create: {
@@ -198,7 +240,6 @@ async function main() {
           },
         });
 
-        // 4. Platform demo users (pre-enrolled with shared TOTP secret)
         for (const u of DEMO_PLATFORM_USERS) {
           await tx.user.upsert({
             where: { email: u.email },
@@ -234,11 +275,17 @@ async function main() {
             url: `${BASE_URL}/admin/login`,
           });
         }
+      },
+      { client, timeoutMs: 60_000 },
+    );
 
-        // 5. Clinics
-        const populatedClinicIds: string[] = [];
+    // Phase 2: One atomic transaction per demo clinic so any failure rolls that clinic back cleanly
+    for (const c of DEMO_CLINICS) {
+      errCtx.clinic = c.name;
+      errCtx.step = "clinic transaction";
 
-        for (const c of DEMO_CLINICS) {
+      const clinicStats = await withPlatform(
+        async (tx) => {
           const clinicEmail = `contact.${c.staffPrefix}@${DEMO_DOMAIN}`;
           const settings = defaultClinicSettings(clinicEmail);
           settings.widget.customSlug = c.customSlug ?? undefined;
@@ -246,6 +293,7 @@ async function main() {
           settings.reports.recipients = [clinicEmail];
           settings.confirmation.sendConfirmPrompt = false;
 
+          errCtx.step = "upsert clinic";
           await tx.clinic.upsert({
             where: { id: c.id },
             create: {
@@ -318,7 +366,8 @@ async function main() {
             },
           });
 
-          // Clear existing volatile child rows for idempotent refresh
+          // Clear previous demo rows for this clinic inside the same transaction
+          errCtx.step = "cleanup previous demo rows";
           await tx.widgetEvent.deleteMany({ where: { clinicId: c.id } });
           await tx.widgetSession.deleteMany({ where: { clinicId: c.id } });
           await tx.messageLog.deleteMany({ where: { clinicId: c.id } });
@@ -341,6 +390,7 @@ async function main() {
           await tx.messageTemplate.deleteMany({ where: { clinicId: c.id } });
           await tx.invite.deleteMany({ where: { clinicId: c.id } });
 
+          errCtx.step = "create booking flow";
           const flowCfg = buildDemoFlow(c);
           await tx.clinicFlow.create({
             data: { clinicId: c.id, draft: json(flowCfg), publishedVersion: 1 },
@@ -356,6 +406,7 @@ async function main() {
           });
 
           if (c.empty) {
+            errCtx.step = "create empty clinic defaults";
             await tx.operatory.create({
               data: { clinicId: c.id, name: "Room 1", active: true, order: 0 },
             });
@@ -373,19 +424,17 @@ async function main() {
                 expiresAt: addDays(now, 7),
               },
             });
-            greenfieldInviteUrl = `${BASE_URL}/clinic/invite/${inviteToken}`;
-            credentials.push({
-              email: ownerEmail,
-              role: "clinic_owner (pending invite)",
-              clinic: c.name,
-              url: greenfieldInviteUrl,
-            });
-            continue;
+            return {
+              inviteUrl: `${BASE_URL}/clinic/invite/${inviteToken}`,
+              ownerEmail,
+              appointments: 0,
+              skippedCollisions: 0,
+              staff: [] as { email: string; role: string }[],
+            };
           }
 
-          populatedClinicIds.push(c.id);
-
-          // Clinic staff logins (2FA off since optional for clinic users)
+          // Staff accounts
+          errCtx.step = "create staff accounts";
           const staffDefs = [
             { role: "clinic_owner" as const, email: `owner.${c.staffPrefix}@${DEMO_DOMAIN}`, name: c.staffNames.owner },
             { role: "clinic_manager" as const, email: `manager.${c.staffPrefix}@${DEMO_DOMAIN}`, name: c.staffNames.manager },
@@ -422,16 +471,11 @@ async function main() {
               update: { role: st.role, status: "active" },
             });
             if (st.role === "clinic_owner") ownerUserId = u.id;
-            credentials.push({
-              email: st.email,
-              role: st.role,
-              clinic: c.name,
-              url: `${BASE_URL}/clinic/${c.slug}`,
-            });
           }
           await tx.clinic.update({ where: { id: c.id }, data: { ownerUserId } });
 
-          // Location
+          // Location & operatories
+          errCtx.step = "create location and operatories";
           const location = await tx.location.create({
             data: {
               clinicId: c.id,
@@ -447,7 +491,6 @@ async function main() {
             },
           });
 
-          // Operatories
           const operatoryRows = [];
           for (let oi = 0; oi < c.operatories.length; oi++) {
             operatoryRows.push(
@@ -456,8 +499,10 @@ async function main() {
               }),
             );
           }
+          const operatoryIds = operatoryRows.map((o) => o.id);
 
           // Providers
+          errCtx.step = "create providers";
           const providerRows: { id: string; displayName: string; busyWeight: number }[] = [];
           for (let pi = 0; pi < c.providers.length; pi++) {
             const pDef = c.providers[pi]!;
@@ -482,7 +527,6 @@ async function main() {
               data: { clinicId: c.id, providerId: p.id, locationId: location.id },
             });
 
-            // Assign 2 operatories per provider
             const op = operatoryRows[pi % operatoryRows.length];
             if (op) {
               await tx.providerOperatory.create({
@@ -490,7 +534,6 @@ async function main() {
               });
             }
 
-            // Working hours matching clinic region
             for (let d = 0; d < 7; d++) {
               const dayCfg = c.hours[d as 0];
               if (!dayCfg.enabled) continue;
@@ -507,7 +550,6 @@ async function main() {
               });
             }
 
-            // Lunch break on non-short days
             await tx.providerBreak.create({
               data: {
                 clinicId: c.id,
@@ -519,7 +561,6 @@ async function main() {
               },
             });
 
-            // Upcoming day off for realism
             if (pi % 2 === 0) {
               const offDay = addDays(now, rng.int(8, 22));
               await tx.providerTimeOff.create({
@@ -535,6 +576,7 @@ async function main() {
           }
 
           // Visit reasons
+          errCtx.step = "create visit reasons";
           const reasonRows: { id: string; name: string; duration: number; patientType: string }[] = [];
           for (let ri = 0; ri < c.reasons.length; ri++) {
             const rDef = c.reasons[ri]!;
@@ -565,29 +607,22 @@ async function main() {
             }
           }
 
-          // Clinic insurances
+          // Insurances, referrers, holidays, templates, flags
+          errCtx.step = "create clinic config";
           for (const car of c.carriers) {
             await tx.clinicInsurance.create({
-              data: {
-                clinicId: c.id,
-                name: car.name,
-                status: car.status,
-                custom: false,
-              },
+              data: { clinicId: c.id, name: car.name, status: car.status, custom: false },
             });
           }
 
-          // Referrers (3 per clinic)
-          const referrerDefs = [
-            { publicId: 1, name: "Google Ads Landing", sourceType: "google_ads" },
-            { publicId: 2, name: "Google Business Profile", sourceType: "gbp" },
-            { publicId: 3, name: "Clinic Website Header", sourceType: "website" },
-          ];
           await tx.referrer.createMany({
-            data: referrerDefs.map((ref) => ({ clinicId: c.id, ...ref })),
+            data: [
+              { clinicId: c.id, publicId: 1, name: "Google Ads Landing", sourceType: "google_ads" },
+              { clinicId: c.id, publicId: 2, name: "Google Business Profile", sourceType: "gbp" },
+              { clinicId: c.id, publicId: 3, name: "Clinic Website Header", sourceType: "website" },
+            ],
           });
 
-          // Holidays
           await tx.holiday.createMany({
             data: [
               { clinicId: c.id, date: addDays(now, 18), name: "Staff Training Day" },
@@ -595,7 +630,6 @@ async function main() {
             ],
           });
 
-          // Lightly customized clinic email templates
           for (const [event, tpl] of Object.entries(PHASE_C_TEMPLATE_DEFAULTS)) {
             if (!["booking_confirmed", "booking_pending", "booking_rescheduled", "booking_cancelled", "booking_reminder"].includes(event)) continue;
             await tx.messageTemplate.create({
@@ -612,7 +646,6 @@ async function main() {
             });
           }
 
-          // Feature flag overrides on 2 clinics
           if (c.id === "demo_clinic_brightsmile") {
             await tx.featureFlag.create({
               data: { clinicId: c.id, key: "custom_domain", enabled: true, updatedByName: "Demo Seed" },
@@ -625,6 +658,7 @@ async function main() {
           }
 
           // Patients
+          errCtx.step = "create patients";
           const patientDefs = makeUniquePatients(rng, c);
           const patientIds: { id: string; email: string; hasInsurance: boolean; carrierName?: string; memberId?: string }[] = [];
           for (const pDef of patientDefs) {
@@ -655,10 +689,30 @@ async function main() {
             });
           }
 
-          // Appointments: 60 days history + 30 days upcoming (avoid double booking per provider)
-          const bookedSlots = new Set<string>();
+          // Appointments: collision-free across provider, operatory, and patient using [start, end)
+          errCtx.step = "create appointments";
+          const schedule = new DemoSchedule();
+
+          // Load any pre-existing appointments for this clinic into the occupied schedule
+          const preexisting = await tx.appointment.findMany({
+            where: { clinicId: c.id, status: { notIn: ["cancelled", "declined"] } },
+            select: { providerId: true, operatoryId: true, patientId: true, start: true, end: true },
+          });
+          for (const ex of preexisting) {
+            if (ex.end.getTime() > ex.start.getTime()) {
+              schedule.reserve({
+                providerId: ex.providerId,
+                operatoryId: ex.operatoryId,
+                patientId: ex.patientId,
+                startMs: ex.start.getTime(),
+                endMs: ex.end.getTime(),
+              });
+            }
+          }
+
           const msgLogSample: { apptId: string; to: string; event: string; status: string; at: Date; error?: string }[] = [];
-          const appointmentCountByDay = new Map<string, number>();
+          let totalAppointments = 0;
+          let skippedCollisions = 0;
 
           for (let offset = -60; offset <= 30; offset++) {
             const day = addDays(now, offset);
@@ -667,7 +721,6 @@ async function main() {
             if (!dayHours.enabled) continue;
 
             const dayKey = format(day, "yyyy-MM-dd");
-            // Busier mid-week (Tue/Wed/Thu), slightly lighter on weekends/short Friday
             let target = rng.int(c.dailyMin, c.dailyMax);
             if (weekday === 2 || weekday === 3) target = Math.min(c.dailyMax + 2, target + 2);
             if (c.shortFriday && weekday === 5) target = Math.max(4, Math.floor(target * 0.45));
@@ -678,7 +731,6 @@ async function main() {
 
             let createdToday = 0;
             for (let attempt = 0; attempt < target * 4 && createdToday < target; attempt++) {
-              // Weighted provider selection
               const totalW = providerRows.reduce((s, p) => s + p.busyWeight, 0);
               let pickW = rng.next() * totalW;
               let provider = providerRows[0]!;
@@ -694,30 +746,61 @@ async function main() {
               const maxStartMin = closeMin - reason.duration;
               if (maxStartMin <= openMin) continue;
 
-              // Pick 15-min slot avoiding 13:00-14:00 lunch dip
               const slotChoices: number[] = [];
               for (let m = openMin; m <= maxStartMin; m += 15) {
                 if (m >= 13 * 60 && m < 14 * 60) continue;
                 slotChoices.push(m);
               }
               if (!slotChoices.length) continue;
-              const startMin = rng.pick(slotChoices);
-              const endMin = startMin + reason.duration;
-
-              // Check no overlap with existing slots for this provider on this day
-              let conflict = false;
-              for (let m = startMin; m < endMin; m += 15) {
-                if (bookedSlots.has(`${provider.id}:${dayKey}:${m}`)) {
-                  conflict = true;
-                  break;
-                }
-              }
-              if (conflict) continue;
-              for (let m = startMin; m < endMin; m += 15) {
-                bookedSlots.add(`${provider.id}:${dayKey}:${m}`);
-              }
 
               const patient = rng.pick(patientIds);
+              const startIdx = rng.int(0, slotChoices.length - 1);
+
+              // Probe from a random slot forward until finding one where provider, patient, and an operatory are all free
+              let chosenStart: Date | null = null;
+              let chosenEnd: Date | null = null;
+              let chosenOperatoryId: string | null = null;
+
+              for (let step = 0; step < slotChoices.length; step++) {
+                const startMin = slotChoices[(startIdx + step) % slotChoices.length]!;
+                const endMin = startMin + reason.duration;
+                if (endMin > closeMin) continue;
+
+                const startWall = new Date(`${dayKey}T${toHm(startMin)}:00.000Z`);
+                const endWall = new Date(`${dayKey}T${toHm(endMin)}:00.000Z`);
+                const interval = { start: startWall.getTime(), end: endWall.getTime() };
+                if (interval.end <= interval.start) continue;
+
+                if (!schedule.isProviderFree(provider.id, interval)) continue;
+                if (!schedule.isPatientFree(patient.id, interval)) continue;
+
+                const freeOpId = schedule.findFreeOperatory(
+                  operatoryIds,
+                  interval,
+                  (createdToday + attempt + step) % Math.max(1, operatoryIds.length),
+                );
+                if (operatoryIds.length > 0 && !freeOpId) continue;
+
+                chosenStart = startWall;
+                chosenEnd = endWall;
+                chosenOperatoryId = freeOpId;
+                break;
+              }
+
+              if (!chosenStart || !chosenEnd) {
+                skippedCollisions++;
+                continue;
+              }
+
+              // Reserve immediately in memory before DB insert
+              schedule.reserve({
+                providerId: provider.id,
+                operatoryId: chosenOperatoryId,
+                patientId: patient.id,
+                startMs: chosenStart.getTime(),
+                endMs: chosenEnd.getTime(),
+              });
+
               const isPast = offset < 0;
               const roll = rng.next();
               let status: string;
@@ -770,21 +853,18 @@ async function main() {
                 bookedBy = "staff";
               }
 
-              const startWall = new Date(`${dayKey}T${toHm(startMin)}:00.000Z`);
-              const endWall = new Date(`${dayKey}T${toHm(endMin)}:00.000Z`);
               const createdAt = subDays(day, rng.int(1, 10));
-
               const appt = await tx.appointment.create({
                 data: {
                   clinicId: c.id,
                   locationId: location.id,
                   patientId: patient.id,
                   createdAt,
-                  start: startWall,
-                  end: endWall,
+                  start: chosenStart,
+                  end: chosenEnd,
                   reasonId: reason.id,
                   providerId: provider.id,
-                  operatoryId: operatoryRows[createdToday % operatoryRows.length]?.id ?? null,
+                  operatoryId: chosenOperatoryId,
                   patientType: reason.patientType === "existing" ? "existing" : rng.chance(0.45) ? "new" : "existing",
                   insurance: patient.hasInsurance
                     ? json({ hasInsurance: true, carrierName: patient.carrierName, networkStatus: "in_network", subscriberId: patient.memberId })
@@ -839,11 +919,12 @@ async function main() {
               }
 
               createdToday++;
+              totalAppointments++;
             }
-            appointmentCountByDay.set(dayKey, createdToday);
           }
 
-          // Delivery log sample rows (email only)
+          // Delivery logs
+          errCtx.step = "create message logs";
           for (const ml of msgLogSample) {
             await tx.messageLog.create({
               data: {
@@ -865,10 +946,10 @@ async function main() {
             });
           }
 
-          // Ad spend (current month and prior 2 months)
+          // Ad spend (3 distinct calendar months)
+          errCtx.step = "create ad spend";
           for (let m = 0; m < 3; m++) {
-            const monthDate = subDays(now, m * 30);
-            const monthKey = format(monthDate, "yyyy-MM");
+            const monthKey = monthKeyOffset(now, m);
             const base = c.currency === "INR" ? 18000 : 2200;
             await tx.adSpend.createMany({
               data: [
@@ -878,7 +959,8 @@ async function main() {
             });
           }
 
-          // Widget analytics funnel (believable drop-off per step)
+          // Widget analytics funnel
+          errCtx.step = "create widget analytics";
           const steps: StepKey[] = ["reason", "provider", "datetime", "details", "insurance", "intake", "review"];
           const totalSessions = 320;
           for (let si = 0; si < totalSessions; si++) {
@@ -927,7 +1009,8 @@ async function main() {
             await tx.widgetEvent.createMany({ data: evData });
           }
 
-          // Clinic support tickets (3 to 5 per clinic)
+          // Support tickets
+          errCtx.step = "create support tickets";
           const ticketCount = rng.int(3, 5);
           for (let ti = 0; ti < ticketCount; ti++) {
             const tpl = TICKET_TEMPLATES[ti % TICKET_TEMPLATES.length]!;
@@ -969,21 +1052,14 @@ async function main() {
               ],
             });
           }
-        }
 
-        // 6. Manual billing invoices (paid, open/due, and 2 overdue)
-        if (populatedClinicIds.length >= 4) {
-          const invoiceSpecs = [
-            { clinicId: "demo_clinic_brightsmile", number: "DEMO-INV-1001", amount: 1299, currency: "AED", status: "paid", issuedDaysAgo: 45, dueDaysAgo: 30, paidDaysAgo: 32, notes: "Monthly Scale subscription" },
-            { clinicId: "demo_clinic_brightsmile", number: "DEMO-INV-1002", amount: 1299, currency: "AED", status: "open", issuedDaysAgo: 5, dueDaysAgo: -10, paidDaysAgo: null, notes: "Current billing cycle" },
-            { clinicId: "demo_clinic_palmfamily", number: "DEMO-INV-1003", amount: 699, currency: "AED", status: "overdue", issuedDaysAgo: 40, dueDaysAgo: 12, paidDaysAgo: null, notes: "Follow-up reminder queued" },
-            { clinicId: "demo_clinic_motionphysio", number: "DEMO-INV-1004", amount: 699, currency: "AED", status: "overdue", issuedDaysAgo: 36, dueDaysAgo: 8, paidDaysAgo: null, notes: "Awaiting bank transfer" },
-            { clinicId: "demo_clinic_clearskin", number: "DEMO-INV-1005", amount: 14999, currency: "INR", status: "paid", issuedDaysAgo: 28, dueDaysAgo: 13, paidDaysAgo: 15, notes: "Monthly Scale plan (India)" },
-          ];
-          for (const inv of invoiceSpecs) {
+          // Clinic invoices inside this clinic's transaction
+          errCtx.step = "create invoices";
+          const clinicInvoices = DEMO_INVOICES_BY_CLINIC[c.id] ?? [];
+          for (const inv of clinicInvoices) {
             await tx.invoice.create({
               data: {
-                clinicId: inv.clinicId,
+                clinicId: c.id,
                 number: inv.number,
                 amount: inv.amount,
                 currency: inv.currency,
@@ -996,9 +1072,48 @@ async function main() {
               },
             });
           }
-        }
 
-        // 7. Single normal audit entry (not backdated)
+          return {
+            inviteUrl: "",
+            ownerEmail: "",
+            appointments: totalAppointments,
+            skippedCollisions,
+            staff: staffDefs.map((s) => ({ email: s.email, role: s.role })),
+          };
+        },
+        { client, timeoutMs: 120_000 },
+      );
+
+      if (c.empty) {
+        greenfieldInviteUrl = clinicStats.inviteUrl;
+        credentials.push({
+          email: clinicStats.ownerEmail,
+          role: "clinic_owner (pending invite)",
+          clinic: c.name,
+          url: clinicStats.inviteUrl,
+        });
+      } else {
+        populatedClinicIds.push(c.id);
+        for (const st of clinicStats.staff) {
+          credentials.push({
+            email: st.email,
+            role: st.role,
+            clinic: c.name,
+            url: `${BASE_URL}/clinic/${c.slug}`,
+          });
+        }
+        console.log(
+          `Seeded ${c.name}: ${clinicStats.appointments} appointments` +
+            (clinicStats.skippedCollisions > 0 ? ` (${clinicStats.skippedCollisions} skipped due to full slots)` : ""),
+        );
+      }
+    }
+
+    // Phase 3: Single normal audit entry (not backdated)
+    errCtx.clinic = "platform";
+    errCtx.step = "audit log";
+    await withPlatform(
+      async (tx) => {
         await tx.auditLog.create({
           data: {
             at: now,
@@ -1013,14 +1128,14 @@ async function main() {
           },
         });
       },
-      { client, timeoutMs: 120_000 },
+      { client, timeoutMs: 30_000 },
     );
 
     const uri = otpauthUrl(totpSecret, DEMO_PLATFORM_USERS[0]!.email, "Kivi Health Demo");
     const tableLines = [
       "Email | Role | Clinic | URL",
       "--- | --- | --- | ---",
-      ...credentials.map((c) => `${c.email} | ${c.role} | ${c.clinic} | ${c.url}`),
+      ...credentials.map((cr) => `${cr.email} | ${cr.role} | ${cr.clinic} | ${cr.url}`),
     ];
 
     const credText = [
@@ -1038,8 +1153,8 @@ async function main() {
       .filter(Boolean)
       .join("\n");
 
-    const outPath = resolve(process.cwd(), "demo-credentials.txt");
-    writeFileSync(outPath, `${credText}\n`, "utf8");
+    const credFileSetting = process.env.DEMO_CREDENTIALS_FILE?.trim();
+    const outPath = resolve(process.cwd(), credFileSetting || "demo-credentials.txt");
 
     console.log(`\nDemo seed completed in ${Date.now() - started} ms.`);
     console.log(tableLines.join("\n"));
@@ -1050,13 +1165,20 @@ async function main() {
     if (greenfieldInviteUrl) {
       console.log(`\nGreenfield Family Clinic pending owner invite:\n${greenfieldInviteUrl}`);
     }
-    console.log(`\nCredentials summary written to ${outPath} (gitignored).`);
+
+    try {
+      writeFileSync(outPath, `${credText}\n`, "utf8");
+      console.log(`\nCredentials summary written to ${outPath} (gitignored).`);
+    } catch (writeErr) {
+      const reason = writeErr instanceof Error ? writeErr.message : String(writeErr);
+      console.warn(`\nCould not write credentials file (${outPath}): ${reason}. Use the table printed above.`);
+    }
+  } catch (err) {
+    console.error(formatDemoError(err, errCtx));
+    process.exitCode = 1;
   } finally {
     await client.$disconnect();
   }
 }
 
-main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+main();

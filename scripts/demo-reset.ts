@@ -1,5 +1,6 @@
 import { createPrismaClient, withPlatform } from "../src/server/db";
 import { assertDemoEnvGuards } from "../src/server/demo/guards";
+import { formatDemoError, type DemoErrorContext } from "../src/server/demo/errors";
 import { DEMO_DOMAIN, DEMO_GROUP_ID } from "../src/server/demo/data";
 
 /**
@@ -8,17 +9,20 @@ import { DEMO_DOMAIN, DEMO_GROUP_ID } from "../src/server/demo/data";
  * Prints counts before deleting and requires --yes to execute.
  */
 async function main() {
+  const errCtx: DemoErrorContext = { step: "guards" };
   const { dbUrl } = assertDemoEnvGuards({ requirePassword: false });
   const confirmed = process.argv.includes("--yes");
   const client = createPrismaClient(dbUrl);
 
   try {
+    errCtx.step = "load demo clinics";
     const demoClinics = await client.clinic.findMany({
       where: { isDemo: true },
       select: { id: true },
     });
     const clinicIds = demoClinics.map((c) => c.id);
 
+    errCtx.step = "count demo rows";
     const [
       userCount,
       patientCount,
@@ -80,6 +84,7 @@ async function main() {
       return;
     }
 
+    errCtx.step = "delete demo rows";
     await withPlatform(
       async (tx) => {
         if (clinicIds.length) {
@@ -108,12 +113,12 @@ async function main() {
     );
 
     console.log("\nDemo reset complete. Only demo rows were deleted.");
+  } catch (err) {
+    console.error(formatDemoError(err, errCtx));
+    process.exitCode = 1;
   } finally {
     await client.$disconnect();
   }
 }
 
-main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+main();
