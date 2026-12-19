@@ -175,6 +175,47 @@ npm run db:reset
 | `npm run db:reset` | Drop, migrate and re-seed (refuses `NODE_ENV=production`; set `CONFIRM_DB_RESET=yes`) |
 | `npm run dev` | Next.js development server |
 | `npm run worker` | pg-boss background worker (email queue, schedules, retention purge) |
+| `npm run demo:seed` | Opt-in idempotent demo data loader (requires `DEMO_DATA_ENABLED=true` and `DEMO_PASSWORD`) |
+| `npm run demo:refresh` | Shift demo dates so the window stays 60 days past to 30 days upcoming |
+| `npm run demo:reset -- --yes` | Delete only demo rows (`isDemo=true` and `demo_*` records); prints counts without `--yes` |
 | `npm run lint` | ESLint check |
 | `npm run typecheck` | TypeScript check (`tsc --noEmit`) |
 | `npm run build` | Next.js production build |
+
+## Demo data
+
+Use a **separate demo database and deployment** for client proposals and walkthroughs. Never seed demo data into a real production database.
+
+### Environment variables
+
+Set these in `.env` (or in the demo deployment environment) before running demo scripts:
+
+- `DEMO_DATA_ENABLED="true"` (default `"false"`; all demo scripts refuse to run unless `"true"`)
+- `DEMO_PASSWORD` (minimum 12 characters; shared password for seeded demo users, never committed)
+- `DEMO_TOTP_SECRET` (optional base32 secret shared by demo platform users; if empty, `demo:seed` generates and prints one)
+- `DEMO_ALLOW_PRODUCTION="false"` (must be `"true"` AND the database name in `DIRECT_DATABASE_URL` must contain `"demo"` when `NODE_ENV=production`)
+- `DEMO_ALLOW_MIXED="false"` (must be `"true"` to allow `demo:seed` if non-demo clinics already exist in the database)
+
+### Commands
+
+```powershell
+# Seed or refresh demo data idempotently
+npm run demo:seed
+
+# Shift dates so appointments stay ~60 days behind and ~30 days ahead
+npm run demo:refresh
+
+# Preview demo row counts (dry run)
+npm run demo:reset
+
+# Delete only demo rows
+npm run demo:reset -- --yes
+```
+
+### Giving a client access
+
+1. After running `npm run demo:seed`, check `./demo-credentials.txt` (gitignored) or the terminal output for the login table (email, role, clinic, URL).
+2. Share the demo password from your own `DEMO_PASSWORD` setting out-of-band.
+3. For platform logins (`demo.support@demo.kivihealth.test` and `demo.billing@demo.kivihealth.test`), add the printed `otpauth://` URI to an authenticator app. Clinic demo accounts have 2FA off.
+4. To demo clinic registration and onboarding, open the printed pending invite link for **Greenfield Family Clinic**.
+5. All demo emails use `@demo.kivihealth.test`. The email queue and SMTP driver automatically skip any recipient ending in `.test`, `.invalid`, or `example.com` (`skipped: demo address`), so demo actions never send real emails or cause bounces.
