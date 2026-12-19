@@ -11,5 +11,6 @@ coverage
 playwright-report
 test-results
 *.tsbuildinfo
+demo-credentials.txt
 scripts/qa-api.ts
 scripts/dev-totp.ts
