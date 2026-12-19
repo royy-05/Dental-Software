@@ -95,6 +95,25 @@ const envSchema = z.object({
     .optional()
     .default("false")
     .transform((v) => v === "true"),
+
+  // Opt-in demo data script configuration (never required by the web app itself)
+  DEMO_DATA_ENABLED: z
+    .enum(["true", "false"])
+    .optional()
+    .default("false")
+    .transform((v) => v === "true"),
+  DEMO_PASSWORD: z.string().optional().default(""),
+  DEMO_TOTP_SECRET: z.string().optional().default(""),
+  DEMO_ALLOW_PRODUCTION: z
+    .enum(["true", "false"])
+    .optional()
+    .default("false")
+    .transform((v) => v === "true"),
+  DEMO_ALLOW_MIXED: z
+    .enum(["true", "false"])
+    .optional()
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 export type Env = z.infer<typeof envSchema>;

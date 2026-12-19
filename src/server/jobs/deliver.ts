@@ -4,7 +4,7 @@ import { fromWall, nowInZone, toWall } from "@/lib/time";
 import { zonedWallToUtc } from "@/lib/tz";
 import { generateAppointmentIcs } from "@/lib/ics";
 import { prisma, withPlatform, withTenant, type Tx } from "../db";
-import { emailAdapter, escapeHtml, type EmailAttachment } from "../messaging/email";
+import { emailAdapter, escapeHtml, isBlockedDemoRecipient, type EmailAttachment } from "../messaging/email";
 import { log } from "../log";
 import { dbToWall } from "../mappers";
 import { loadClinic } from "../services/clinic";
@@ -17,7 +17,7 @@ const ICS_EVENTS = new Set(["booking_confirmed", "booking_approved", "booking_re
 export type DeliveryOutcome = "sent" | "delivered" | "failed" | "skipped" | "not_due" | "already_handled";
 
 /** Deliver a platform EmailLog row (SMTP or console fallback). */
-export async function deliverEmailLog(emailLogId: string, now = new Date()): Promise<"sent" | "failed" | "already_handled"> {
+export async function deliverEmailLog(emailLogId: string, now = new Date()): Promise<"sent" | "failed" | "skipped" | "already_handled"> {
   const claimed = await withPlatform(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`
       UPDATE email_logs SET status = 'sending', attempts = attempts + 1
@@ -28,6 +28,15 @@ export async function deliverEmailLog(emailLogId: string, now = new Date()): Pro
   if (!claimed) return "already_handled";
 
   const row = await withPlatform((tx) => tx.emailLog.findUniqueOrThrow({ where: { id: emailLogId } }));
+  if (isBlockedDemoRecipient(row.to)) {
+    await withPlatform((tx) =>
+      tx.emailLog.update({
+        where: { id: emailLogId },
+        data: { status: "skipped", error: "skipped: demo address" },
+      }),
+    );
+    return "skipped";
+  }
   try {
     const adapter = emailAdapter();
     const res = await adapter.send({
@@ -96,6 +105,10 @@ export async function deliverMessage(messageId: string, now = new Date()): Promi
   }
   if (msg.channel !== "email") {
     await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "skipped", error: "SMS/WhatsApp not enabled in this phase" } }));
+    return "skipped";
+  }
+  if (isBlockedDemoRecipient(msg.to)) {
+    await withPlatform((tx) => tx.messageLog.update({ where: { id: messageId }, data: { status: "skipped", error: "skipped: demo address" } }));
     return "skipped";
   }
   try {

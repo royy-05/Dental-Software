@@ -65,6 +65,20 @@ class ConsoleEmail implements EmailAdapter {
   }
 }
 
+export function isBlockedDemoRecipient(raw: string): boolean {
+  const match = raw.match(/<([^>]+)>/);
+  const email = (match ? match[1] : raw).trim().toLowerCase();
+  const at = email.lastIndexOf("@");
+  if (at < 0) return false;
+  const domain = email.slice(at + 1);
+  return (
+    domain.endsWith(".test") ||
+    domain.endsWith(".invalid") ||
+    domain === "example.com" ||
+    domain.endsWith(".example.com")
+  );
+}
+
 class SmtpEmail implements EmailAdapter {
   name = "smtp";
   private transporter: nodemailer.Transporter<SMTPTransport.SentMessageInfo>;
@@ -81,6 +95,9 @@ class SmtpEmail implements EmailAdapter {
   }
 
   async send(msg: EmailMessage): Promise<SendResult> {
+    if (isBlockedDemoRecipient(msg.to)) {
+      return { providerMessageId: "skipped_demo_address" };
+    }
     const info = await this.transporter.sendMail({
       from: this.from,
       to: msg.to,
